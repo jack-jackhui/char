@@ -259,6 +259,9 @@ pub async fn main() {
         .unwrap();
 
     match get_onboarding_flag() {
+        None if app.config().identifier == "com.hyprnote.dev" => {
+            app.set_onboarding_needed(false).unwrap();
+        }
         None => {}
         Some(false) => app.set_onboarding_needed(false).unwrap(),
         Some(true) => {
