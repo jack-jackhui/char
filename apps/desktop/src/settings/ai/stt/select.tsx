@@ -347,7 +347,7 @@ function useHasLanguageWarning() {
   return isConfigured && languageSupport.data === false && !hasError;
 }
 
-type ModelCategory = "latest" | null;
+type ModelCategory = "latest" | "local" | "deprecated" | null;
 type ModelEntry = {
   id: string;
   isDownloaded: boolean;
@@ -361,6 +361,14 @@ type ModelEntry = {
 function getModelCategoryLabel(category?: ModelCategory) {
   if (category === "latest") {
     return "Recommended";
+  }
+
+  if (category === "local") {
+    return "Local / Offline";
+  }
+
+  if (category === "deprecated") {
+    return "Cactus (Legacy)";
   }
 
   return null;
@@ -444,11 +452,48 @@ function useConfiguredMapping(): Record<
   });
 
   const localModels = supportedModels.data ?? [];
-  const soniqoModels = localModels.filter((m) => m.model_type === "soniqo");
-
-  const soniqoDownloaded = useQueries({
-    queries: [...soniqoModels.map((m) => sttModelQueries.isDownloaded(m.key))],
+  const localModelDownloaded = useQueries({
+    queries: localModels.map((m) => sttModelQueries.isDownloaded(m.key)),
   });
+
+  const localModelEntries: ModelEntry[] = localModels
+    .map((model, i) => {
+      const modelId = String(model.key);
+      const isCactus = model.model_type === "cactus";
+      const isSoniqo = model.model_type === "soniqo";
+
+      return {
+        id: model.key,
+        isDownloaded: localModelDownloaded[i]?.data ?? false,
+        displayName: model.display_name,
+        sizeBytes: model.size_bytes,
+        mode: isRealtimeLocalModel(modelId) ? "realtime" : "batch",
+        category: isSoniqo ? "latest" : isCactus ? "deprecated" : "local",
+        isDeprecated: isCactus,
+      } satisfies ModelEntry;
+    })
+    .sort((a, b) => {
+      const order: Record<NonNullable<ModelCategory>, number> = {
+        latest: 0,
+        local: 1,
+        deprecated: 2,
+      };
+      const categoryDelta =
+        order[a.category ?? "local"] - order[b.category ?? "local"];
+      if (categoryDelta !== 0) {
+        return categoryDelta;
+      }
+
+      const aId = String(a.id);
+      const bId = String(b.id);
+      const aParakeet = aId.includes("parakeet");
+      const bParakeet = bId.includes("parakeet");
+      if (aParakeet !== bParakeet) {
+        return aParakeet ? -1 : 1;
+      }
+
+      return aId.localeCompare(bId);
+    });
 
   return Object.fromEntries(
     PROVIDERS.map((provider) => {
@@ -475,18 +520,7 @@ function useConfiguredMapping(): Record<
         ];
 
         if (isAppleSilicon) {
-          soniqoModels.forEach((model, i) => {
-            models.push({
-              id: model.key,
-              isDownloaded: soniqoDownloaded[i]?.data ?? false,
-              displayName: model.display_name,
-              sizeBytes: model.size_bytes,
-              mode: isRealtimeLocalModel(String(model.key))
-                ? "realtime"
-                : "batch",
-              category: "latest",
-            });
-          });
+          models.push(...localModelEntries);
         }
 
         return [provider.id, { configured: true, models }];
@@ -662,7 +696,11 @@ function ModelModeBadge({ mode }: { mode?: ModelEntry["mode"] }) {
 }
 
 function isLocalModelId(model: string): model is LocalModel {
-  return isSupportedLocalSttModel(model);
+  return (
+    isSupportedLocalSttModel(model) ||
+    model.startsWith("cactus-") ||
+    model.startsWith("whisper-")
+  );
 }
 
 function LocalModelDropdownActions({ model }: { model: LocalModel }) {
