@@ -23,36 +23,45 @@ pub fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 fn setup_update_listeners(app: &tauri::AppHandle) {
     use ext::TrayPluginExt;
-    use tauri_specta::Event;
+    use tauri::Listener;
 
+    // Use raw Tauri listeners here instead of `tauri_specta::Event::listen`.
+    // Plugin setup order can register tray listeners before updater2 has mounted
+    // its Specta events, and Specta panics when an event is not in the registry.
     let handle = app.clone();
-    tauri_plugin_updater2::UpdateAvailableEvent::listen(app, move |_event| {
+    app.listen("plugin:updater2:update-available-event", move |_event| {
         let _ = handle.tray().set_update_available(true);
     });
 
     let handle = app.clone();
-    tauri_plugin_updater2::UpdateDownloadingEvent::listen(app, move |_event| {
+    app.listen("plugin:updater2:update-downloading-event", move |_event| {
         let _ = menu_items::TrayCheckUpdate::set_state(&handle, UpdateMenuState::Downloading);
         let _ = handle.tray().set_update_available(true);
     });
 
     let handle = app.clone();
-    tauri_plugin_updater2::UpdateReadyEvent::listen(app, move |event| {
+    app.listen("plugin:updater2:update-ready-event", move |event| {
+        let version = serde_json::from_str::<tauri_plugin_updater2::UpdateReadyEvent>(
+            event.payload(),
+        )
+        .map(|payload| payload.version)
+        .unwrap_or_default();
+
         let _ = menu_items::TrayCheckUpdate::set_state(
             &handle,
-            UpdateMenuState::RestartToApply(event.payload.version.clone()),
+            UpdateMenuState::RestartToApply(version),
         );
         let _ = handle.tray().set_update_available(true);
     });
 
     let handle = app.clone();
-    tauri_plugin_updater2::UpdateDownloadFailedEvent::listen(app, move |_event| {
+    app.listen("plugin:updater2:update-download-failed-event", move |_event| {
         let _ = menu_items::TrayCheckUpdate::set_state(&handle, UpdateMenuState::CheckForUpdate);
         let _ = handle.tray().set_update_available(false);
     });
 
     let handle = app.clone();
-    tauri_plugin_updater2::UpdatedEvent::listen(app, move |_event| {
+    app.listen("plugin:updater2:updated-event", move |_event| {
         let _ = menu_items::TrayCheckUpdate::set_state(&handle, UpdateMenuState::CheckForUpdate);
         let _ = handle.tray().set_update_available(false);
     });
