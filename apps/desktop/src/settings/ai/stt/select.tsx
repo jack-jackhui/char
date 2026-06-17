@@ -459,7 +459,8 @@ function useConfiguredMapping(): Record<
   const localModelEntries: ModelEntry[] = localModels
     .map((model, i) => {
       const modelId = String(model.key);
-      const isCactus = model.model_type === "cactus";
+      const modelType = String(model.model_type);
+      const isCactus = modelId.includes("cactus") || modelType === "cactus";
       const isSoniqo = model.model_type === "soniqo";
 
       return {
