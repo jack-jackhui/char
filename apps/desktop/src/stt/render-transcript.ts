@@ -1,7 +1,4 @@
-import type {
-  SessionContentData,
-  TranscriptSpeakerHint,
-} from "@hypr/plugin-fs-sync";
+import type { TranscriptSpeakerHint } from "@hypr/plugin-fs-sync";
 import { commands as listenerCommands } from "@hypr/plugin-transcription";
 import type {
   IdentityAssignment,
@@ -11,10 +8,8 @@ import type {
   RenderedTranscriptSegment,
 } from "@hypr/plugin-transcription";
 
-import type * as main from "~/store/tinybase/store/main";
 import type { SegmentWord } from "~/stt/live-segment";
 import type { TranscriptWordMetadata } from "~/stt/timing";
-import { parseTranscriptHints, parseTranscriptWords } from "~/stt/utils";
 
 export type RenderedTranscriptSegmentWithWordMetadata = Omit<
   RenderedTranscriptSegment,
@@ -122,11 +117,16 @@ export function getRenderTranscriptRequestKey(
     for (const assignment of transcript.assignments) {
       writeValue(assignment.human_id);
       writeValue(assignment.scope.kind);
-      writeValue(assignment.scope.channel);
+      writeValue(
+        "channel" in assignment.scope ? assignment.scope.channel : null,
+      );
       writeValue(
         "speaker_index" in assignment.scope
           ? assignment.scope.speaker_index
           : null,
+      );
+      writeValue(
+        "word_ids" in assignment.scope ? assignment.scope.word_ids : null,
       );
     }
   }
@@ -137,26 +137,6 @@ export function getRenderTranscriptRequestKey(
     assignmentCount,
     hash.toString(36),
   ].join(":");
-}
-
-export function buildRenderTranscriptRequestFromStore(
-  store: NonNullable<ReturnType<typeof main.UI.useStore>>,
-  transcriptIds: string[],
-): RenderTranscriptRequest | null {
-  const sessionId = getSessionIdForTranscripts(store, transcriptIds);
-  const transcripts = transcriptIds.map((transcriptId) => ({
-    started_at: asNumber(
-      store.getCell("transcripts", transcriptId, "started_at"),
-    ),
-    words: parseTranscriptWords(store, transcriptId),
-    speaker_hints: parseTranscriptHints(store, transcriptId),
-  }));
-
-  return buildRenderTranscriptRequest(
-    transcripts,
-    collectRenderHumans(store),
-    collectSessionParticipantHumanIds(store, sessionId),
-  );
 }
 
 export function buildRenderTranscriptRequestFromRows(
@@ -191,18 +171,6 @@ export function collectAssignedHumanIdsFromTranscriptRows(
   }
 
   return [...humanIds];
-}
-
-export function buildRenderTranscriptRequestFromFsTranscript(
-  transcriptData: SessionContentData["transcript"],
-  store?: ReturnType<typeof main.UI.useStore>,
-  sessionId?: string,
-): RenderTranscriptRequest | null {
-  return buildRenderTranscriptRequest(
-    transcriptData?.transcripts ?? [],
-    store ? collectRenderHumans(store) : undefined,
-    store ? collectSessionParticipantHumanIds(store, sessionId) : undefined,
-  );
 }
 
 function buildRenderTranscriptRequest(
@@ -334,6 +302,25 @@ function normalizeSpeakerHint(
     typeof (value as { human_id?: unknown }).human_id === "string"
   ) {
     const humanId = (value as { human_id: string }).human_id;
+    if (
+      (value as { scope?: unknown }).scope === "segment" &&
+      Array.isArray((value as { word_ids?: unknown }).word_ids)
+    ) {
+      const wordIds = (value as { word_ids: unknown[] }).word_ids.filter(
+        (wordId): wordId is string =>
+          typeof wordId === "string" && wordId.length > 0,
+      );
+      if (wordIds.length > 0) {
+        return {
+          human_id: humanId,
+          scope: {
+            kind: "words",
+            word_ids: wordIds,
+          },
+        };
+      }
+    }
+
     return word.speaker_index == null
       ? {
           human_id: humanId,
@@ -375,81 +362,6 @@ function parseHintValue(value: unknown): unknown {
   }
 
   return value;
-}
-
-function collectRenderHumans(
-  store: Pick<main.Store, "forEachRow" | "getValue" | "getRow">,
-): RenderTranscriptRequestHumans {
-  const humans: RenderTranscriptHuman[] = [];
-
-  store.forEachRow("humans", (humanId, _forEachCell) => {
-    const row = store.getRow("humans", humanId);
-    if (typeof row.name !== "string" || !row.name) {
-      return;
-    }
-
-    humans.push({
-      human_id: humanId,
-      name: row.name,
-    });
-  });
-
-  const selfHumanId = store.getValue("user_id");
-
-  return {
-    selfHumanId: typeof selfHumanId === "string" ? selfHumanId : undefined,
-    humans,
-  };
-}
-
-function getSessionIdForTranscripts(
-  store: Pick<main.Store, "getCell">,
-  transcriptIds: string[],
-): string | undefined {
-  for (const transcriptId of transcriptIds) {
-    const sessionId = store.getCell("transcripts", transcriptId, "session_id");
-    if (typeof sessionId === "string" && sessionId) {
-      return sessionId;
-    }
-  }
-
-  return undefined;
-}
-
-function collectSessionParticipantHumanIds(
-  store: Pick<main.Store, "forEachRow" | "getCell">,
-  sessionId?: string,
-): string[] {
-  if (!sessionId) {
-    return [];
-  }
-
-  const participantHumanIds: string[] = [];
-  store.forEachRow("mapping_session_participant", (mappingId, _forEachCell) => {
-    const mappingSessionId = store.getCell(
-      "mapping_session_participant",
-      mappingId,
-      "session_id",
-    );
-    if (mappingSessionId !== sessionId) {
-      return;
-    }
-
-    const humanId = store.getCell(
-      "mapping_session_participant",
-      mappingId,
-      "human_id",
-    );
-    if (typeof humanId === "string" && humanId) {
-      participantHumanIds.push(humanId);
-    }
-  });
-
-  return participantHumanIds;
-}
-
-function asNumber(value: unknown): number | null {
-  return typeof value === "number" ? value : null;
 }
 
 function normalizeRenderTranscriptRequest(

@@ -1,20 +1,13 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import {
   CalendarOffIcon,
-  ChevronDown,
   CheckIcon,
   EllipsisIcon,
   Loader2Icon,
   RefreshCwIcon,
 } from "lucide-react";
-import { type MouseEvent, useMemo } from "react";
+import { type MouseEvent } from "react";
 
-import {
-  Accordion,
-  AccordionContent,
-  AccordionHeader,
-  AccordionItem,
-  AccordionTriggerPrimitive,
-} from "@hypr/ui/components/ui/accordion";
 import { cn } from "@hypr/utils";
 
 import {
@@ -53,11 +46,7 @@ export function CalendarSelection({
   isLoading,
   disableHoverTone,
 }: CalendarSelectionProps) {
-  const defaultOpen = useMemo(
-    () => groups.map((group) => group.id ?? group.sourceName),
-    [groups],
-  );
-  const accordionKey = groups.length === 0 ? "empty" : "loaded";
+  const { t } = useLingui();
 
   if (groups.length === 0) {
     return (
@@ -70,19 +59,23 @@ export function CalendarSelection({
         {isLoading ? (
           <>
             <Loader2Icon className="text-muted-foreground/70 mb-2 size-6 animate-spin" />
-            <p className="text-muted-foreground text-xs">Loading calendars…</p>
+            <p className="text-muted-foreground text-xs">
+              <Trans>Loading calendars...</Trans>
+            </p>
           </>
         ) : (
           <>
             <CalendarOffIcon className="text-muted-foreground/70 mb-2 size-6" />
             <div className="text-muted-foreground flex items-center gap-1 text-xs">
-              <p>No calendars found</p>
+              <p>
+                <Trans>No calendars found</Trans>
+              </p>
               {onRefresh ? (
                 <button
                   type="button"
                   onClick={onRefresh}
                   className="text-muted-foreground hover:bg-accent hover:text-muted-foreground rounded p-1 transition-colors"
-                  aria-label="Refresh calendars"
+                  aria-label={t`Refresh calendars`}
                 >
                   <RefreshCwIcon className="size-3" />
                 </button>
@@ -94,61 +87,42 @@ export function CalendarSelection({
     );
   }
 
-  if (groups.length === 1) {
-    return (
-      <div className={cn(["flex flex-col gap-1 px-2", className])}>
-        <CalendarGroupHeader group={groups[0]} />
-
-        {groups[0].calendars.map((cal) => (
-          <CalendarToggleRow
-            key={cal.id}
-            calendar={cal}
-            enabled={cal.enabled}
-            onToggle={(enabled) => onToggle(cal, enabled)}
-          />
-        ))}
-      </div>
-    );
-  }
-
   return (
-    <Accordion
-      key={accordionKey}
-      type="multiple"
-      defaultValue={defaultOpen}
-      className={cn(["divide-y", className])}
-    >
+    <div className={cn(["flex flex-col gap-3", className])}>
       {groups.map((group) => {
+        const showHeader =
+          groups.length > 1 || (group.menuItems?.length ?? 0) > 0;
+
         return (
-          <AccordionItem
+          <div
             key={group.id ?? group.sourceName}
-            value={group.id ?? group.sourceName}
-            className="group/group border-none px-2"
+            className="flex flex-col gap-1"
           >
-            <CalendarGroupAccordionHeader
-              group={group}
-              disableHoverTone={disableHoverTone}
-            />
-            <AccordionContent className="pb-2">
-              <div className="flex flex-col gap-1">
-                {group.calendars.map((cal) => (
-                  <CalendarToggleRow
-                    key={cal.id}
-                    calendar={cal}
-                    enabled={cal.enabled}
-                    onToggle={(enabled) => onToggle(cal, enabled)}
-                  />
-                ))}
-              </div>
-            </AccordionContent>
-          </AccordionItem>
+            {showHeader ? (
+              <CalendarGroupHeader
+                group={group}
+                disableHoverTone={disableHoverTone}
+              />
+            ) : null}
+
+            <div className="flex flex-col gap-1">
+              {group.calendars.map((cal) => (
+                <CalendarToggleRow
+                  key={cal.id}
+                  calendar={cal}
+                  enabled={cal.enabled}
+                  onToggle={(enabled) => onToggle(cal, enabled)}
+                />
+              ))}
+            </div>
+          </div>
         );
       })}
-    </Accordion>
+    </div>
   );
 }
 
-function CalendarGroupAccordionHeader({
+function CalendarGroupHeader({
   group,
   disableHoverTone,
 }: {
@@ -162,64 +136,38 @@ function CalendarGroupAccordionHeader({
     <div
       onContextMenu={hasMenu ? showContextMenu : undefined}
       className={cn([
-        "group -mx-2 flex items-center gap-1 rounded-md px-2",
-        !disableHoverTone && "hover:bg-accent",
+        "flex items-center justify-between gap-2 py-1",
+        hasMenu && "group -mx-2 rounded-full px-2",
+        hasMenu && !disableHoverTone && "hover:bg-accent",
       ])}
-    >
-      <AccordionHeader className="max-w-full min-w-0">
-        <AccordionTriggerPrimitive className="flex max-w-full min-w-0 cursor-pointer items-center py-2 text-left hover:no-underline">
-          <span className="text-muted-foreground truncate text-xs font-medium">
-            {group.sourceName}
-          </span>
-        </AccordionTriggerPrimitive>
-      </AccordionHeader>
-
-      {hasMenu && <CalendarGroupMenuButton onClick={showContextMenu} />}
-
-      <ChevronDown
-        className={cn([
-          "text-muted-foreground size-4 shrink-0 opacity-0 transition-all duration-200 group-hover:opacity-100 focus-within:opacity-100",
-          "group-data-[state=open]/group:rotate-180",
-        ])}
-      />
-    </div>
-  );
-}
-
-function CalendarGroupHeader({ group }: { group: CalendarGroup }) {
-  const showContextMenu = useNativeContextMenu(group.menuItems ?? []);
-  const hasMenu = (group.menuItems?.length ?? 0) > 0;
-
-  if (!hasMenu) return null;
-
-  return (
-    <div
-      onContextMenu={showContextMenu}
-      className="group flex items-center justify-between gap-2 py-1"
     >
       <span className="text-muted-foreground truncate text-xs font-medium">
         {group.sourceName}
       </span>
-      <CalendarGroupMenuButton onClick={showContextMenu} />
+      {hasMenu ? <CalendarGroupMenuButton onClick={showContextMenu} /> : null}
     </div>
   );
 }
 
 function CalendarGroupMenuButton({
   onClick,
+  className,
 }: {
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  className?: string;
 }) {
+  const { t } = useLingui();
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn([
-        "text-muted-foreground shrink-0 rounded p-1 transition-colors",
-        "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+        "text-muted-foreground shrink-0 rounded-full p-1 transition-colors",
+        "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
         "hover:bg-accent hover:text-muted-foreground",
+        className,
       ])}
-      aria-label="Open calendar account actions"
+      aria-label={t`Open calendar account actions`}
     >
       <EllipsisIcon className="size-4" />
     </button>
@@ -241,7 +189,7 @@ function CalendarToggleRow({
     <button
       type="button"
       onClick={() => onToggle(!enabled)}
-      className="flex w-full items-center gap-2 py-1 text-left"
+      className="flex w-full items-center gap-2 py-1 pr-2 pl-0 text-left"
     >
       <div
         className={cn([

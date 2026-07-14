@@ -20,6 +20,7 @@ extension TrackableButton where Self: NSView {
 
 class CloseButton: NSButton, TrackableButton {
   weak var notification: NotificationInstance?
+  weak var backdropView: CloseButtonBackdropView?
   var trackingArea: NSTrackingArea?
 
   override init(frame frameRect: NSRect) {
@@ -47,19 +48,17 @@ class CloseButton: NSButton, TrackableButton {
     } else {
       image = NSImage(named: NSImage.stopProgressTemplateName)
     }
-    contentTintColor = NSColor.black.withAlphaComponent(0.6)
+    contentTintColor = NSColor.black.withAlphaComponent(0.62)
 
     layer?.cornerRadius = CloseButtonConfig.size / 2
-    layer?.backgroundColor = NSColor.white.cgColor
-    layer?.borderColor = NSColor.black.withAlphaComponent(0.1).cgColor
-    layer?.borderWidth = 0.5
+    layer?.backgroundColor = NSColor.clear.cgColor
 
     layer?.shadowColor = NSColor.black.cgColor
-    layer?.shadowOpacity = 0.2
-    layer?.shadowOffset = CGSize(width: 0, height: 1)
-    layer?.shadowRadius = 3
+    layer?.shadowOpacity = 0.16
+    layer?.shadowOffset = CGSize(width: 0, height: 1.5)
+    layer?.shadowRadius = 4
 
-    layer?.zPosition = 1000
+    layer?.zPosition = 1001
 
     alphaValue = 0
     isHidden = true
@@ -69,15 +68,20 @@ class CloseButton: NSButton, TrackableButton {
     NSSize(width: CloseButtonConfig.size, height: CloseButtonConfig.size)
   }
 
+  override func layout() {
+    super.layout()
+    layer?.cornerRadius = min(bounds.width, bounds.height) / 2
+  }
+
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     setupTrackingArea()
   }
 
   override func mouseDown(with event: NSEvent) {
-    layer?.backgroundColor = Colors.closeButtonPressedBg
+    backdropView?.setFillColor(Colors.closeButtonPressedBg)
     DispatchQueue.main.asyncAfter(deadline: .now() + Timing.buttonPress) {
-      self.layer?.backgroundColor = NSColor.white.cgColor
+      self.backdropView?.setFillColor(Colors.closeButtonHoverBg)
     }
     notification?.dismissWithUserAction()
   }
@@ -85,13 +89,76 @@ class CloseButton: NSButton, TrackableButton {
   override func mouseEntered(with event: NSEvent) {
     super.mouseEntered(with: event)
     NSCursor.pointingHand.push()
-    layer?.backgroundColor = Colors.closeButtonHoverBg
+    backdropView?.setFillColor(Colors.closeButtonHoverBg)
   }
 
   override func mouseExited(with event: NSEvent) {
     super.mouseExited(with: event)
     NSCursor.pop()
-    layer?.backgroundColor = NSColor.white.cgColor
+    backdropView?.setFillColor(Colors.closeButtonNormalBg)
+  }
+}
+
+class CloseButtonBackdropView: NSVisualEffectView {
+  private let fillLayer = CALayer()
+  private let borderLayer = CALayer()
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    setup()
+  }
+
+  required init?(coder: NSCoder) {
+    super.init(coder: coder)
+    setup()
+  }
+
+  private func setup() {
+    material = .popover
+    state = .active
+    blendingMode = .behindWindow
+    wantsLayer = true
+
+    layer?.cornerRadius = CloseButtonConfig.size / 2
+    layer?.masksToBounds = true
+    if #available(macOS 11.0, *) {
+      layer?.cornerCurve = .continuous
+    }
+
+    fillLayer.backgroundColor = Colors.closeButtonNormalBg
+    layer?.addSublayer(fillLayer)
+
+    borderLayer.borderWidth = 0.8
+    borderLayer.borderColor = Colors.closeButtonBorder
+    layer?.addSublayer(borderLayer)
+
+    alphaValue = 0
+    isHidden = true
+  }
+
+  func setFillColor(_ color: CGColor) {
+    CATransaction.begin()
+    CATransaction.setAnimationDuration(Timing.hoverFade)
+    fillLayer.backgroundColor = color
+    CATransaction.commit()
+  }
+
+  override func layout() {
+    super.layout()
+    let radius = min(bounds.width, bounds.height) / 2
+    layer?.cornerRadius = radius
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    fillLayer.frame = bounds
+    borderLayer.frame = bounds
+    fillLayer.cornerRadius = radius
+    borderLayer.cornerRadius = radius
+    if #available(macOS 11.0, *) {
+      fillLayer.cornerCurve = .continuous
+      borderLayer.cornerCurve = .continuous
+    }
+    CATransaction.commit()
   }
 }
 
@@ -123,9 +190,9 @@ class NotificationButton: NSButton {
       bezelColor = NSColor(calibratedWhite: 0.9, alpha: 1.0)
     }
 
-    layer?.cornerRadius = 8
+    layer?.cornerRadius = 14
     layer?.backgroundColor = normalBackgroundColor
-    layer?.borderColor = NSColor(calibratedWhite: 0.7, alpha: 0.5).cgColor
+    layer?.borderColor = NSColor.white.withAlphaComponent(0.55).cgColor
     layer?.borderWidth = 0.5
 
     layer?.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.5).cgColor
@@ -136,9 +203,14 @@ class NotificationButton: NSButton {
 
   override var intrinsicContentSize: NSSize {
     var s = super.intrinsicContentSize
-    s.width += 12
-    s.height = max(24, s.height + 2)
+    s.width += 18
+    s.height = max(28, s.height + 4)
     return s
+  }
+
+  override func layout() {
+    super.layout()
+    layer?.cornerRadius = bounds.height / 2
   }
 
   func animatePress() {
@@ -157,6 +229,7 @@ class NotificationButton: NSButton {
   func configureDestructiveAction(label: String) {
     title = label
     imagePosition = .imageLeft
+    imageHugsTitle = true
     imageScaling = .scaleProportionallyDown
 
     if #available(macOS 11.0, *) {
@@ -209,6 +282,8 @@ class CompactActionButton: ActionButton {
     }
   }
   var onProgressComplete: (() -> Void)?
+  private var progressBaseBackgroundColor = Colors.compactActionButtonElapsedBg
+  private var progressFillColor = Colors.compactActionButtonRemainingBg
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -231,7 +306,7 @@ class CompactActionButton: ActionButton {
       layer?.cornerCurve = .continuous
     }
 
-    progressLayer.backgroundColor = Colors.compactActionButtonRemainingBg
+    progressLayer.backgroundColor = progressFillColor
     progressLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
     progressLayer.isHidden = true
     layer?.addSublayer(progressLayer)
@@ -250,6 +325,12 @@ class CompactActionButton: ActionButton {
     DispatchQueue.main.asyncAfter(deadline: .now() + Timing.buttonPress) {
       self.alphaValue = 1.0
     }
+  }
+
+  func configureDestructiveCountdownStyle() {
+    progressBaseBackgroundColor = Colors.actionButtonDestructivePressedBg
+    progressFillColor = Colors.actionButtonDestructiveBg
+    progressLayer.backgroundColor = progressFillColor
   }
 
   private func syncProgressLayerFrame() {
@@ -311,7 +392,8 @@ class CompactActionButton: ActionButton {
     isCountdownActive = true
     progressRatio = 1.0
 
-    layer?.backgroundColor = Colors.compactActionButtonElapsedBg
+    layer?.backgroundColor = progressBaseBackgroundColor
+    progressLayer.backgroundColor = progressFillColor
     progressLayer.isHidden = false
     progressLayer.removeAllAnimations()
     syncProgressLayerFrame()
@@ -357,7 +439,7 @@ class CompactActionButton: ActionButton {
     clearProgressState()
 
     if showsProgress {
-      layer?.backgroundColor = Colors.buttonNormalBg
+      layer?.backgroundColor = progressBaseBackgroundColor
     }
 
     CATransaction.begin()

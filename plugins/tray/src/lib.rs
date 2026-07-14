@@ -28,6 +28,11 @@ fn setup_update_listeners(app: &tauri::AppHandle) {
     // Plugin setup order can register tray listeners before updater2 has mounted
     // its Specta events, and Specta panics when an event is not in the registry.
     let handle = app.clone();
+    app.listen("plugin:updater2:update-available-event", move |_event| {
+        let _ = handle.tray().set_update_available(true);
+    });
+
+    let handle = app.clone();
     app.listen("plugin:updater2:update-downloading-event", move |_event| {
         let _ = menu_items::TrayCheckUpdate::set_state(&handle, UpdateMenuState::Downloading);
         let _ = handle.tray().set_update_available(true);

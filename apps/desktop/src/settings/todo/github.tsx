@@ -1,3 +1,4 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { fetch } from "@tauri-apps/plugin-http";
 import { ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
@@ -17,8 +18,9 @@ import type { TodoProvider } from "./shared";
 import { useAuth } from "~/auth";
 import { useBillingAccess } from "~/auth/billing";
 import { useConnections } from "~/auth/useConnections";
+import { useSetSettingValue } from "~/settings/queries";
+import { useConfigValue } from "~/shared/config";
 import { openIntegrationUrl } from "~/shared/integration";
-import * as settings from "~/store/tinybase/store/settings";
 
 async function searchGitHubRepos(query: string): Promise<string[]> {
   const resp = await fetch(
@@ -36,6 +38,7 @@ export function GitHubTodoProviderContent({
 }: {
   config: TodoProvider;
 }) {
+  const { t } = useLingui();
   const auth = useAuth();
   const { isPaid, upgradeToPro } = useBillingAccess();
   const { data: connections } = useConnections(isPaid);
@@ -52,17 +55,11 @@ export function GitHubTodoProviderContent({
     [connections, config.nangoIntegrationId],
   );
 
-  const repository =
-    settings.UI.useValue("todo_github_repository", settings.STORE_ID) ?? "";
+  const repository = useConfigValue("todo_github_repository") ?? "";
   const normalizedRepository = repository.trim();
   const hasRepository = normalizedRepository.length > 0;
 
-  const setRepository = settings.UI.useSetValueCallback(
-    "todo_github_repository",
-    (value: string) => value,
-    [],
-    settings.STORE_ID,
-  );
+  const setRepository = useSetSettingValue("todo_github_repository");
 
   useEffect(() => {
     const id = setTimeout(() => setDebouncedInput(inputValue), 300);
@@ -97,16 +94,18 @@ export function GitHubTodoProviderContent({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-muted-foreground text-xs">
-        Only public repositories are supported.{" "}
+        <Trans>Only public repositories are supported.</Trans>{" "}
         {!auth.session ? (
-          <span>Sign in for private repo access.</span>
+          <span>
+            <Trans>Sign in for private repo access.</Trans>
+          </span>
         ) : !isPaid ? (
           <button
             type="button"
             onClick={upgradeToPro}
             className="hover:text-muted-foreground underline transition-colors"
           >
-            Upgrade for private repos.
+            <Trans>Upgrade for private repos.</Trans>
           </button>
         ) : providerConnections.length === 0 ? (
           <button
@@ -121,7 +120,7 @@ export function GitHubTodoProviderContent({
             }
             className="hover:text-muted-foreground underline transition-colors"
           >
-            Connect GitHub for private repos.
+            <Trans>Connect GitHub for private repos.</Trans>
           </button>
         ) : (
           <button
@@ -136,7 +135,7 @@ export function GitHubTodoProviderContent({
             }
             className="hover:text-muted-foreground underline transition-colors"
           >
-            Disconnect private repo access.
+            <Trans>Disconnect private repo access.</Trans>
           </button>
         )}
       </p>
@@ -155,6 +154,7 @@ export function GitHubTodoProviderContent({
               )
             }
             className="text-muted-foreground hover:text-muted-foreground transition-colors"
+            aria-label={t`Open repository on GitHub`}
           >
             <ExternalLinkIcon className="size-3.5" />
           </button>
@@ -162,6 +162,7 @@ export function GitHubTodoProviderContent({
             type="button"
             onClick={() => setRepository("")}
             className="text-muted-foreground hover:text-muted-foreground transition-colors"
+            aria-label={t`Remove repository`}
           >
             <XIcon className="size-3.5" />
           </button>
@@ -184,7 +185,7 @@ export function GitHubTodoProviderContent({
               <Input
                 autoFocus
                 className="flex-1"
-                placeholder="Search or type owner/repo"
+                placeholder={t`Search or type owner/repo`}
                 value={inputValue}
                 onChange={(e) => {
                   setInputValue(e.target.value);
@@ -197,7 +198,7 @@ export function GitHubTodoProviderContent({
                 disabled={!isValidInput}
                 className="text-muted-foreground hover:text-foreground text-xs underline transition-colors disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Add
+                <Trans>Add</Trans>
               </button>
               <button
                 type="button"
@@ -208,7 +209,7 @@ export function GitHubTodoProviderContent({
                 }}
                 className="text-muted-foreground hover:text-muted-foreground text-xs underline transition-colors"
               >
-                Cancel
+                <Trans>Cancel</Trans>
               </button>
             </form>
           </PopoverAnchor>
@@ -240,7 +241,11 @@ export function GitHubTodoProviderContent({
           className="text-muted-foreground hover:text-foreground flex w-fit items-center gap-1 text-xs transition-colors"
         >
           <PlusIcon className="size-3" />
-          {hasRepository ? "Replace repository" : "Add repository"}
+          {hasRepository ? (
+            <Trans>Replace repository</Trans>
+          ) : (
+            <Trans>Add repository</Trans>
+          )}
         </button>
       )}
     </div>

@@ -1,3 +1,5 @@
+import { type ReactNode } from "react";
+
 import { cn } from "@hypr/utils";
 
 import { CalendarNav } from "./calendar";
@@ -8,7 +10,15 @@ import { TimelineView } from "./timeline";
 
 import { useTabs } from "~/store/zustand/tabs";
 
-export function LeftSidebar() {
+export function LeftSidebar({
+  timelineHeader,
+  showIgnoredTimelineEvents,
+  onShowIgnoredTimelineEventsChange,
+}: {
+  timelineHeader?: ReactNode;
+  showIgnoredTimelineEvents?: boolean;
+  onShowIgnoredTimelineEventsChange?: (showIgnored: boolean) => void;
+} = {}) {
   const currentTab = useTabs((state) => state.currentTab);
 
   const isSettingsMode = currentTab?.type === "settings";
@@ -22,11 +32,13 @@ export function LeftSidebar() {
   return (
     <div
       className={cn([
-        "flex h-full w-[200px] shrink-0 flex-col gap-1 overflow-hidden",
+        "flex h-full w-full shrink-0 flex-col gap-1 overflow-hidden",
         isTimelineSidebarLayout ? "pt-0" : "pt-11",
+        !isTimelineSidebarLayout && "pr-1",
       ])}
     >
       <div className="flex flex-1 flex-col gap-1 overflow-hidden">
+        {isTimelineSidebarLayout ? timelineHeader : null}
         <div className="relative min-h-0 flex-1 overflow-hidden">
           {isSettingsMode ? (
             <SettingsNav />
@@ -37,7 +49,14 @@ export function LeftSidebar() {
           ) : isTemplatesMode ? (
             <TemplatesNav />
           ) : (
-            <TimelineView topChromeInset={isTimelineSidebarLayout} />
+            <TimelineView
+              showIgnoredEvents={showIgnoredTimelineEvents}
+              onShowIgnoredEventsChange={onShowIgnoredTimelineEventsChange}
+              topChromeInset={isTimelineSidebarLayout && !timelineHeader}
+              topChipsOverlapHeader={
+                isTimelineSidebarLayout && !!timelineHeader
+              }
+            />
           )}
         </div>
       </div>

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
 use serde_json::Value;
@@ -28,10 +29,12 @@ fn resolve_session_dir<R: tauri::Runtime>(
     session_id: &str,
 ) -> Result<PathBuf, String> {
     let base = app.settings().vault_base().map_err(|e| e.to_string())?;
-    Ok(find_session_dir(
-        &base.join("sessions").into_std_path_buf(),
-        session_id,
-    ))
+    find_session_dir(&base.join("sessions").into_std_path_buf(), session_id)
+        .map_err(|e| e.to_string())
+}
+
+fn resolve_vault_path(base: &Path, path: &str) -> Result<PathBuf, String> {
+    crate::path::resolve_path_inside_base(base, Path::new(path)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -47,12 +50,23 @@ pub(crate) async fn write_json_batch<R: tauri::Runtime>(
     items: Vec<(Value, String)>,
 ) -> Result<(), String> {
     let base = app.settings().vault_base().map_err(|e| e.to_string())?;
+    let base_path = base
+        .as_std_path()
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let items: Vec<(Value, PathBuf)> = items
+        .into_iter()
+        .map(|(json, path)| {
+            resolve_vault_path(&base_path, &path)
+                .map(|resolved_path| (json, resolved_path))
+                .map_err(|e| format!("failed to resolve json path {path}: {e}"))
+        })
+        .collect::<Result<_, _>>()?;
 
     let relative_paths: Vec<String> = items
         .iter()
         .filter_map(|(_, path)| {
-            std::path::Path::new(path)
-                .strip_prefix(base.as_std_path())
+            path.strip_prefix(&base_path)
                 .ok()
                 .and_then(|p| p.to_str())
                 .map(|s| s.to_string())
@@ -63,12 +77,10 @@ pub(crate) async fn write_json_batch<R: tauri::Runtime>(
 
     spawn_blocking!({
         items.into_par_iter().try_for_each(|(json, path)| {
-            let path = std::path::Path::new(&path);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let content = crate::json::serialize(json)?;
-            std::fs::write(path, content).map_err(|e| e.to_string())
+            create_parent_dir_for_write(&path)?;
+            let content = crate::json::serialize(json)
+                .map_err(|e| format!("failed to serialize json for {}: {e}", path.display()))?;
+            write_file_with_context(&path, content)
         })
     })
 }
@@ -80,12 +92,23 @@ pub(crate) async fn write_document_batch<R: tauri::Runtime>(
     items: Vec<(ParsedDocument, String)>,
 ) -> Result<(), String> {
     let base = app.settings().vault_base().map_err(|e| e.to_string())?;
+    let base_path = base
+        .as_std_path()
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let items: Vec<(ParsedDocument, PathBuf)> = items
+        .into_iter()
+        .map(|(doc, path)| {
+            resolve_vault_path(&base_path, &path)
+                .map(|resolved_path| (doc, resolved_path))
+                .map_err(|e| format!("failed to resolve document path {path}: {e}"))
+        })
+        .collect::<Result<_, _>>()?;
 
     let relative_paths: Vec<String> = items
         .iter()
         .filter_map(|(_, path)| {
-            std::path::Path::new(path)
-                .strip_prefix(base.as_std_path())
+            path.strip_prefix(&base_path)
                 .ok()
                 .and_then(|p| p.to_str())
                 .map(|s| s.to_string())
@@ -96,14 +119,31 @@ pub(crate) async fn write_document_batch<R: tauri::Runtime>(
 
     spawn_blocking!({
         items.into_par_iter().try_for_each(|(doc, path)| {
-            let path = std::path::Path::new(&path);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let content = doc.render().map_err(|e| e.to_string())?;
-            std::fs::write(path, content).map_err(|e| e.to_string())
+            create_parent_dir_for_write(&path)?;
+            let content = doc
+                .render()
+                .map_err(|e| format!("failed to render document for {}: {e}", path.display()))?;
+            write_file_with_context(&path, content)
         })
     })
+}
+
+fn create_parent_dir_for_write(path: &Path) -> Result<(), String> {
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+
+    std::fs::create_dir_all(parent).map_err(|e| {
+        format!(
+            "failed to create parent directory {} for {}: {e}",
+            parent.display(),
+            path.display()
+        )
+    })
+}
+
+fn write_file_with_context(path: &Path, content: String) -> Result<(), String> {
+    std::fs::write(path, content).map_err(|e| format!("failed to write {}: {e}", path.display()))
 }
 
 #[tauri::command]
@@ -238,6 +278,62 @@ pub(crate) async fn audio_import<R: tauri::Runtime>(
     })
 }
 
+fn audio_import_source_extension(filename: &str) -> String {
+    let extension = Path::new(filename)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+
+    match extension.as_deref() {
+        Some("wav" | "mp3" | "ogg" | "mp4" | "m4a" | "flac") => extension.unwrap(),
+        _ => "mp3".to_string(),
+    }
+}
+
+fn audio_import_source_path(session_dir: &Path, filename: &str) -> PathBuf {
+    let extension = audio_import_source_extension(filename);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+
+    session_dir.join(format!(
+        "audio-upload-{}-{}.{}",
+        std::process::id(),
+        nonce,
+        extension
+    ))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn audio_import_data<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    session_id: String,
+    data: Vec<u8>,
+    filename: String,
+) -> Result<String, String> {
+    let session_dir = resolve_session_dir(&app, &session_id)?;
+    let runtime = crate::runtime::TauriAudioImportRuntime::new(app);
+    spawn_blocking!({
+        std::fs::create_dir_all(&session_dir).map_err(|e| e.to_string())?;
+
+        let source_path = audio_import_source_path(&session_dir, &filename);
+        std::fs::write(&source_path, data).map_err(|e| e.to_string())?;
+
+        let result =
+            crate::audio::import_to_session(&runtime, &session_id, &session_dir, &source_path)
+                .map(|path| path.to_string_lossy().to_string())
+                .map_err(|e| e.to_string());
+
+        if source_path.exists() {
+            let _ = std::fs::remove_file(&source_path);
+        }
+
+        result
+    })
+}
+
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn audio_source_metadata(
@@ -299,10 +395,15 @@ pub(crate) async fn scan_and_read<R: tauri::Runtime>(
     path_filter: Option<String>,
 ) -> Result<ScanResult, String> {
     let base = app.settings().vault_base().map_err(|e| e.to_string())?;
+    let base_path = base
+        .as_std_path()
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let scan_dir = resolve_vault_path(&base_path, &scan_dir)?;
     spawn_blocking!({
         Ok(crate::scan::scan_and_read(
-            &PathBuf::from(&scan_dir),
-            base.as_std_path(),
+            &scan_dir,
+            &base_path,
             &file_patterns,
             recursive,
             path_filter.as_deref(),
@@ -384,4 +485,23 @@ pub(crate) async fn attachment_remove<R: tauri::Runtime>(
             .attachment_remove(&session_id, &attachment_id)
             .map_err(|e| e.to_string())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_parent_dir_error_includes_parent_and_target_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let blocker = temp.path().join("sessions");
+        std::fs::write(&blocker, "not a directory").unwrap();
+
+        let target = blocker.join("session-1").join("_meta.json");
+        let error = create_parent_dir_for_write(&target).unwrap_err();
+
+        assert!(error.contains("failed to create parent directory"));
+        assert!(error.contains(&target.parent().unwrap().display().to_string()));
+        assert!(error.contains(&target.display().to_string()));
+    }
 }

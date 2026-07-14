@@ -1,80 +1,67 @@
+import { useLingui } from "@lingui/react/macro";
 import {
-  AlertCircleIcon,
+  AlignLeftIcon,
+  AudioLinesIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   HeartIcon,
-  LightbulbIcon,
   PlusIcon,
-  RefreshCwIcon,
   SearchIcon,
+  SparklesIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { json2md, parseJsonContent } from "@hypr/editor/markdown";
-import { commands as analyticsCommands } from "@hypr/plugin-analytics";
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@hypr/ui/components/ui/hover-card";
-import { NoteTab } from "@hypr/ui/components/ui/note-tab";
+import { DancingSticks } from "@hypr/ui/components/ui/dancing-sticks";
 import {
   AppFloatingPanel,
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@hypr/ui/components/ui/popover";
+import { Spinner } from "@hypr/ui/components/ui/spinner";
 import { sonnerToast } from "@hypr/ui/components/ui/toast";
 import { cn } from "@hypr/utils";
 
-import {
-  formatTranscriptExportSegments,
-  useTranscriptExportSegments,
-} from "./transcript/export-data";
-
 import { useAITaskTask } from "~/ai/hooks";
-import { useLanguageModel, useLLMConnectionStatus } from "~/ai/hooks";
-import { extractPlainText } from "~/search/contexts/engine/utils";
+import * as AudioPlayer from "~/audio-player";
 import { getEnhancerService } from "~/services/enhancer";
-import { useHasTranscript } from "~/session/components/shared";
-import { shouldShowEmptySummaryConfigError } from "~/session/enhance-config";
+import { useEnhancedNoteActions } from "~/session/components/note-input/enhanced-actions";
+import { useRegenerateTranscript } from "~/session/components/note-input/transcript/actions";
+import {
+  buildTranscriptExportSegments,
+  formatTranscriptExportSegments,
+} from "~/session/components/note-input/transcript/export-data";
+import { useSessionTranscriptRenderData } from "~/session/components/note-input/transcript/render-request-hooks";
+import { useCanShowTranscript } from "~/session/components/shared";
 import { useEnsureDefaultSummary } from "~/session/hooks/useEnhancedNotes";
+import {
+  deleteEnhancedNote,
+  useEnhancedNote,
+  useEnhancedNoteRecords,
+  useSession,
+} from "~/session/queries";
 import {
   type MenuItemDef,
   useNativeContextMenu,
 } from "~/shared/hooks/useNativeContextMenu";
 import { useWebResources } from "~/shared/ui/resource-list";
-import * as main from "~/store/tinybase/store/main";
 import { createTaskId } from "~/store/zustand/ai-task/task-configs";
 import { type Tab, useTabs } from "~/store/zustand/tabs";
 import { type EditorView } from "~/store/zustand/tabs/schema";
 import { useListener } from "~/stt/contexts";
 import {
   filterWebTemplatesAgainstUserTemplates,
-  getTemplateCreatorLabel,
+  DEFAULT_TEMPLATE_ICON,
   parseWebTemplates,
+  TemplateIconGlyph,
   useCreateTemplate,
-  useTemplateCreatorName,
   useUserTemplate,
   useUserTemplates,
   type WebTemplate,
+  type TemplateIcon,
 } from "~/templates";
-
-function TruncatedTitle({
-  title,
-  isActive,
-}: {
-  title: string;
-  isActive: boolean;
-}) {
-  return (
-    <span
-      className={cn(["truncate", isActive ? "max-w-[120px]" : "max-w-[60px]"])}
-    >
-      {title}
-    </span>
-  );
-}
 
 function getStoredNoteMarkdown(content: string | undefined) {
   const trimmed = content?.trim() ?? "";
@@ -93,7 +80,90 @@ function getStoredNoteMarkdown(content: string | undefined) {
 const UUID_TITLE_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ISO_TITLE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
-const SESSION_NOTE_TAB_CLASSNAME = "my-0";
+
+function IconHeaderView({
+  isActive,
+  label,
+  hoverLabel,
+  icon,
+  onClick,
+  onContextMenu,
+  title,
+  size = "tray",
+  className,
+}: {
+  isActive: boolean;
+  label: string;
+  hoverLabel?: string;
+  icon: React.ReactNode;
+  onClick?: () => void;
+  onContextMenu?: React.MouseEventHandler<HTMLButtonElement>;
+  title?: string;
+  size?: "tray" | "standalone";
+  className?: string;
+}) {
+  return (
+    <button
+      data-main-area-window-drag-region
+      data-tauri-drag-region="false"
+      type="button"
+      aria-label={label}
+      aria-current={isActive ? "page" : undefined}
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      title={title}
+      data-hover-label={hoverLabel}
+      className={iconHeaderViewClassName(
+        isActive,
+        size,
+        cn([
+          "min-w-10 px-2",
+          isActive ? "max-w-40 gap-1.5" : null,
+          hoverLabel
+            ? "after:hidden after:min-w-0 after:truncate after:text-xs after:font-medium after:content-[attr(data-hover-label)] hover:after:block"
+            : null,
+          className,
+        ]),
+      )}
+    >
+      {icon}
+      {isActive && (
+        <span
+          className={cn([
+            "min-w-0 truncate text-xs font-medium",
+            hoverLabel ? "group-hover/header-view:hidden" : null,
+          ])}
+        >
+          {label}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function iconHeaderViewClassName(
+  isActive: boolean,
+  size: "tray" | "standalone" = "tray",
+  className?: string,
+) {
+  const heightClassName = size === "tray" ? "h-[26px]" : "h-7";
+
+  return cn([
+    "group/header-view flex shrink-0 items-center justify-center rounded-full transition-colors select-none [&>svg]:shrink-0",
+    isActive
+      ? [
+          "text-foreground bg-white shadow-xs",
+          "dark:bg-accent dark:text-foreground dark:shadow-none",
+        ]
+      : [
+          "text-muted-foreground/70",
+          "hover:bg-background/60 hover:text-foreground",
+          "dark:hover:bg-accent/80 dark:hover:text-foreground",
+        ],
+    heightClassName,
+    className,
+  ]);
+}
 
 function getEnhancedNoteTitle({
   rawTitle,
@@ -104,9 +174,13 @@ function getEnhancedNoteTitle({
   templateTitle: string | null;
   templateId: string | undefined;
 }) {
+  if (templateTitle) {
+    return templateTitle;
+  }
+
   const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
   if (!title) {
-    return templateTitle || "Summary";
+    return "Summary";
   }
 
   const isGeneratedTitle =
@@ -115,8 +189,8 @@ function getEnhancedNoteTitle({
     UUID_TITLE_RE.test(title) ||
     ISO_TITLE_RE.test(title);
 
-  if (isGeneratedTitle && templateTitle) {
-    return templateTitle;
+  if (isGeneratedTitle) {
+    return "Summary";
   }
 
   return title;
@@ -152,7 +226,7 @@ async function copyTextToClipboard(
 
     return true;
   } catch (error) {
-    console.error("Failed to copy note tab content", error);
+    console.error("Failed to copy note content", error);
 
     if (messages) {
       sonnerToast.error(messages.error);
@@ -161,21 +235,81 @@ async function copyTextToClipboard(
     return false;
   }
 }
-function HeaderTabRaw({
+
+type TemplateSelection = {
+  templateId: string | null;
+  title: string;
+};
+
+function HeaderViewRaw({
   isActive,
   onClick = () => {},
   sessionId,
+  standalone = false,
 }: {
   isActive: boolean;
   onClick?: () => void;
   sessionId: string;
+  standalone?: boolean;
 }) {
-  const rawMd = main.UI.useCell(
-    "sessions",
-    sessionId,
-    "raw_md",
-    main.STORE_ID,
-  ) as string | undefined;
+  if (!isActive) {
+    return (
+      <HeaderViewRawButton
+        isActive={isActive}
+        onClick={onClick}
+        standalone={standalone}
+      />
+    );
+  }
+
+  return (
+    <HeaderViewRawActive
+      isActive={isActive}
+      onClick={onClick}
+      sessionId={sessionId}
+      standalone={standalone}
+    />
+  );
+}
+
+function HeaderViewRawButton({
+  isActive,
+  onClick,
+  onContextMenu,
+  standalone,
+}: {
+  isActive: boolean;
+  onClick?: () => void;
+  onContextMenu?: React.MouseEventHandler<HTMLButtonElement>;
+  standalone: boolean;
+}) {
+  const { t } = useLingui();
+
+  return (
+    <IconHeaderView
+      isActive={isActive}
+      label={t`Memos`}
+      icon={<AlignLeftIcon className="size-4" />}
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      size={standalone ? "standalone" : "tray"}
+      className={standalone ? "border-border/70 border shadow-none" : undefined}
+    />
+  );
+}
+
+function HeaderViewRawActive({
+  isActive,
+  onClick,
+  sessionId,
+  standalone,
+}: {
+  isActive: boolean;
+  onClick?: () => void;
+  sessionId: string;
+  standalone: boolean;
+}) {
+  const rawMd = useSession(sessionId)?.raw_md;
   const memoMarkdown = useMemo(() => getStoredNoteMarkdown(rawMd), [rawMd]);
   const contextMenu = useMemo<MenuItemDef[]>(
     () => [
@@ -196,26 +330,23 @@ function HeaderTabRaw({
   const showContextMenu = useNativeContextMenu(contextMenu);
 
   return (
-    <NoteTab
-      data-main-area-window-drag-region
-      data-tauri-drag-region="false"
-      className={SESSION_NOTE_TAB_CLASSNAME}
+    <HeaderViewRawButton
       isActive={isActive}
       onClick={onClick}
       onContextMenu={showContextMenu}
-    >
-      Memos
-    </NoteTab>
+      standalone={standalone}
+    />
   );
 }
 
-function HeaderTabEnhanced({
+function HeaderViewEnhanced({
   isActive,
   onClick = () => {},
   sessionId,
   enhancedNoteId,
   canRemove = false,
   onRemove,
+  onSelectNote,
 }: {
   isActive: boolean;
   onClick?: () => void;
@@ -223,114 +354,143 @@ function HeaderTabEnhanced({
   enhancedNoteId: string;
   canRemove?: boolean;
   onRemove?: () => void;
+  onSelectNote?: (enhancedNoteId: string) => void;
+}) {
+  if (!isActive) {
+    return (
+      <HeaderViewEnhancedInactive
+        enhancedNoteId={enhancedNoteId}
+        onClick={onClick}
+      />
+    );
+  }
+
+  return (
+    <HeaderViewEnhancedActive
+      sessionId={sessionId}
+      enhancedNoteId={enhancedNoteId}
+      canRemove={canRemove}
+      onRemove={onRemove}
+      onSelectNote={onSelectNote}
+    />
+  );
+}
+
+function useEnhancedViewTitle(enhancedNoteId: string) {
+  const enhancedNote = useEnhancedNote(enhancedNoteId);
+  const rawTitle = enhancedNote?.title;
+  const templateId = enhancedNote?.templateId;
+  const { data: template } = useUserTemplate(templateId);
+  const templateTitle = template?.title?.trim() || null;
+  const viewTitle = getEnhancedNoteTitle({
+    rawTitle,
+    templateTitle,
+    templateId,
+  });
+
+  return {
+    viewTitle,
+    templateTooltip:
+      templateId && templateTitle
+        ? `${templateTitle} was used to generate this summary.`
+        : undefined,
+  };
+}
+
+function useEnhancedViewGenerating(enhancedNoteId: string) {
+  const taskId = createTaskId(enhancedNoteId, "enhance");
+  const enhanceTask = useAITaskTask(taskId, "enhance");
+
+  return enhanceTask.isGenerating;
+}
+
+function HeaderViewEnhancedInactive({
+  onClick = () => {},
+  enhancedNoteId,
+}: {
+  enhancedNoteId: string;
+  onClick?: () => void;
+}) {
+  const { viewTitle, templateTooltip } = useEnhancedViewTitle(enhancedNoteId);
+  const isGenerating = useEnhancedViewGenerating(enhancedNoteId);
+
+  return (
+    <button
+      data-main-area-window-drag-region
+      data-tauri-drag-region="false"
+      type="button"
+      aria-label={viewTitle}
+      onClick={onClick}
+      title={templateTooltip}
+      className={iconHeaderViewClassName(false, "tray", "min-w-10 px-2")}
+    >
+      {isGenerating ? (
+        <Spinner size={16} className="shrink-0" />
+      ) : (
+        <SparklesIcon className="size-4" />
+      )}
+    </button>
+  );
+}
+
+function HeaderViewEnhancedActive({
+  sessionId,
+  enhancedNoteId,
+  canRemove = false,
+  onRemove,
+  onSelectNote,
+}: {
+  sessionId: string;
+  enhancedNoteId: string;
+  canRemove?: boolean;
+  onRemove?: () => void;
+  onSelectNote?: (enhancedNoteId: string) => void;
 }) {
   const { isGenerating, isError, onRegenerate } = useEnhanceLogic(
     sessionId,
     enhancedNoteId,
   );
-  const content = main.UI.useCell(
-    "enhanced_notes",
-    enhancedNoteId,
-    "content",
-    main.STORE_ID,
-  ) as string | undefined;
-  const rawTitle = main.UI.useCell(
-    "enhanced_notes",
-    enhancedNoteId,
-    "title",
-    main.STORE_ID,
-  );
-  const templateId = main.UI.useCell(
-    "enhanced_notes",
-    enhancedNoteId,
-    "template_id",
-    main.STORE_ID,
-  ) as string | undefined;
-  const { data: template } = useUserTemplate(templateId);
-  const templateTitle = template?.title?.trim() || null;
-  const openTemplatesTab = useOpenTemplatesTab();
-  const tabTitle = getEnhancedNoteTitle({
-    rawTitle,
-    templateTitle,
-    templateId,
-  });
+  const content = useEnhancedNote(enhancedNoteId)?.content;
+  const { viewTitle, templateTooltip } = useEnhancedViewTitle(enhancedNoteId);
   const noteMarkdown = useMemo(() => getStoredNoteMarkdown(content), [content]);
 
   const handleCopy = useCallback(() => {
     return copyTextToClipboard(noteMarkdown, {
-      success: `${tabTitle} copied to clipboard`,
-      error: `Failed to copy ${tabTitle}`,
+      success: `${viewTitle} copied to clipboard`,
+      error: `Failed to copy ${viewTitle}`,
     });
-  }, [noteMarkdown, tabTitle]);
+  }, [noteMarkdown, viewTitle]);
   const handleRegenerate = useCallback(() => {
     void onRegenerate(null);
   }, [onRegenerate]);
-  const handleRegenerateClick = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
+  const handleSelectTemplate = useCallback(
+    (selection: TemplateSelection) => {
       if (isGenerating) {
         return;
       }
-      handleRegenerate();
-    },
-    [handleRegenerate, isGenerating],
-  );
-  const handleExploreTemplatesClick = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
 
-      if (!templateId) {
+      const service = getEnhancerService();
+      if (!service) {
         return;
       }
 
-      openTemplatesTab({
-        showHomepage: false,
-        isWebMode: false,
-        selectedMineId: templateId,
-        selectedWebIndex: null,
-      });
+      void Promise.resolve(
+        service.enhance(sessionId, {
+          templateId: selection.templateId,
+          targetNoteId: enhancedNoteId,
+          templateTitle: selection.templateId ? selection.title : undefined,
+        }),
+      )
+        .then((result) => {
+          if (result.type === "started" || result.type === "already_active") {
+            onSelectNote?.(result.noteId);
+          }
+        })
+        .catch((error) => {
+          console.error("[enhancer] failed to replace summary template", error);
+        });
     },
-    [openTemplatesTab, templateId],
-  );
-
-  const wrapWithTemplateTooltip = useCallback(
-    (node: React.ReactNode) => {
-      if (!templateId || !templateTitle) {
-        return node;
-      }
-
-      return (
-        <HoverCard openDelay={150} closeDelay={100}>
-          <HoverCardTrigger asChild>{node}</HoverCardTrigger>
-          <HoverCardContent
-            variant="app"
-            align="start"
-            side="bottom"
-            sideOffset={8}
-            avoidCollisions={false}
-            className="w-72"
-          >
-            <AppFloatingPanel className="flex flex-col gap-2 p-3">
-              <p className="text-muted-foreground text-xs leading-5">
-                <span className="text-foreground font-medium">
-                  {templateTitle}
-                </span>{" "}
-                was used to generate this summary.
-              </p>
-              <button
-                type="button"
-                onClick={handleExploreTemplatesClick}
-                className="text-foreground hover:text-muted-foreground w-fit text-xs font-medium underline underline-offset-2"
-              >
-                Explore more templates
-              </button>
-            </AppFloatingPanel>
-          </HoverCardContent>
-        </HoverCard>
-      );
-    },
-    [handleExploreTemplatesClick, templateId, templateTitle],
+    [enhancedNoteId, isGenerating, onSelectNote, sessionId],
   );
   const contextMenu = useMemo<MenuItemDef[]>(() => {
     const items: MenuItemDef[] = [
@@ -373,52 +533,298 @@ function HeaderTabEnhanced({
     onRemove,
   ]);
   const showContextMenu = useNativeContextMenu(contextMenu);
-
-  const regenerateIcon = (
-    <span
+  const templateMenuTrigger = (
+    <button
       data-main-area-window-drag-region
       data-tauri-drag-region="false"
-      onClick={handleRegenerateClick}
-      className={cn([
-        "group relative inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-xs transition-colors",
-        isError
-          ? [
-              "hover:text-foreground focus-visible:text-foreground text-red-600 hover:bg-red-50 focus-visible:bg-red-50",
-              "dark:text-red-400 dark:hover:bg-red-950/50 dark:focus-visible:bg-red-950/50",
-            ]
-          : ["hover:bg-accent focus-visible:bg-muted"],
-      ])}
-    >
-      {isError && (
-        <AlertCircleIcon
-          size={12}
-          className="pointer-events-none absolute inset-0 m-auto transition-opacity duration-200 group-hover:opacity-0 group-focus-visible:opacity-0"
-        />
-      )}
-      <RefreshCwIcon
-        size={12}
-        className={cn([
-          "pointer-events-none absolute inset-0 m-auto transition-opacity duration-200",
+      type="button"
+      aria-label={viewTitle}
+      aria-current="page"
+      aria-disabled={isGenerating}
+      tabIndex={isGenerating ? -1 : 0}
+      onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onContextMenu={showContextMenu}
+      title={templateTooltip}
+      className={iconHeaderViewClassName(
+        true,
+        "tray",
+        cn([
+          "max-w-56 min-w-[62px] gap-1.5 pr-1.5 pl-2",
+          isGenerating ? "cursor-not-allowed opacity-70" : "cursor-pointer",
           isError
-            ? "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
-            : "opacity-100",
-        ])}
-      />
-    </span>
+            ? [
+                "text-red-600 hover:bg-red-50 hover:text-red-700 focus-visible:bg-red-50",
+                "dark:text-red-400 dark:hover:bg-red-950/50 dark:hover:text-red-300 dark:focus-visible:bg-red-950/50",
+              ]
+            : [
+                "focus-visible:text-foreground focus-visible:bg-white",
+                "dark:focus-visible:text-primary dark:focus-visible:bg-white",
+              ],
+        ]),
+      )}
+    >
+      {isGenerating ? (
+        <Spinner size={16} className="shrink-0" />
+      ) : (
+        <SparklesIcon className="size-4" />
+      )}
+      <span className="min-w-0 truncate text-xs font-medium">{viewTitle}</span>
+      <ChevronDownIcon className="size-3.5" />
+    </button>
   );
 
-  return wrapWithTemplateTooltip(
-    <NoteTab
-      data-main-area-window-drag-region
-      data-tauri-drag-region="false"
-      className={SESSION_NOTE_TAB_CLASSNAME}
+  return (
+    <TemplatePickerPopover
+      onSelectTemplate={handleSelectTemplate}
+      trigger={templateMenuTrigger}
+    />
+  );
+}
+
+function HeaderViewTranscript({
+  isActive,
+  isTranscribing,
+  onClick = () => {},
+  sessionId,
+}: {
+  isActive: boolean;
+  isTranscribing: boolean;
+  onClick?: () => void;
+  sessionId: string;
+}) {
+  const liveState = useTranscriptLiveViewState(sessionId);
+
+  if (!isActive) {
+    return (
+      <HeaderViewTranscriptButton
+        isActive={isActive}
+        isTranscribing={isTranscribing}
+        onClick={onClick}
+        live={liveState.live}
+      />
+    );
+  }
+
+  return (
+    <HeaderViewTranscriptActive
       isActive={isActive}
+      isTranscribing={isTranscribing}
+      onClick={onClick}
+      sessionId={sessionId}
+      live={liveState.live}
+    />
+  );
+}
+
+function HeaderViewTranscriptButton({
+  isActive,
+  isTranscribing,
+  onClick,
+  onContextMenu,
+  live,
+}: {
+  isActive: boolean;
+  isTranscribing: boolean;
+  onClick?: () => void;
+  onContextMenu?: React.MouseEventHandler<HTMLButtonElement>;
+  live?: {
+    amplitude: number;
+    degraded: boolean;
+    muted: boolean;
+  };
+}) {
+  const { t } = useLingui();
+
+  return (
+    <IconHeaderView
+      isActive={isActive}
+      label={t`Transcript`}
+      hoverLabel={undefined}
+      icon={
+        live ? (
+          <HeaderViewTranscriptLiveIcon live={live} />
+        ) : isTranscribing ? (
+          <Spinner size={16} className="shrink-0" />
+        ) : (
+          <AudioLinesIcon className="size-4" />
+        )
+      }
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      title={undefined}
+      className={cn([
+        live
+          ? [
+              "group/transcript-live",
+              isActive ? "w-[98px] min-w-[98px] gap-1.5 pr-1.5 pl-2" : null,
+              isActive
+                ? live.degraded
+                  ? [
+                      "bg-amber-50 text-amber-500 hover:bg-amber-100 hover:text-amber-600",
+                      "dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950 dark:hover:text-amber-200",
+                    ]
+                  : [
+                      "bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-600",
+                      "dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950 dark:hover:text-red-200",
+                    ]
+                : null,
+            ]
+          : null,
+      ])}
+    />
+  );
+}
+
+function HeaderViewTranscriptLiveIcon({
+  live,
+}: {
+  live: {
+    amplitude: number;
+    degraded: boolean;
+    muted: boolean;
+  };
+}) {
+  const color = live.degraded ? "#f59e0b" : "#ef4444";
+
+  return (
+    <span className="relative flex size-4 items-center justify-center">
+      {live.muted ? (
+        <AudioLinesIcon className="size-4" />
+      ) : (
+        <DancingSticks
+          amplitude={live.amplitude}
+          color={color}
+          height={16}
+          width={16}
+        />
+      )}
+    </span>
+  );
+}
+
+function useTranscriptLiveViewState(sessionId: string) {
+  const { amplitude, degraded, mode, muted } = useListener((state) => {
+    const mode = state.getSessionMode(sessionId);
+    return {
+      amplitude: state.live.amplitude,
+      degraded: state.live.degraded,
+      mode,
+      muted: state.live.muted,
+    };
+  });
+  return {
+    live:
+      mode === "active"
+        ? {
+            amplitude: Math.min(
+              Math.hypot(amplitude.mic, amplitude.speaker),
+              1,
+            ),
+            degraded: Boolean(degraded),
+            muted,
+          }
+        : undefined,
+  };
+}
+
+function HeaderViewTranscriptActive({
+  isActive,
+  isTranscribing,
+  onClick,
+  sessionId,
+  live,
+}: {
+  isActive: boolean;
+  isTranscribing: boolean;
+  onClick?: () => void;
+  sessionId: string;
+  live?: {
+    amplitude: number;
+    degraded: boolean;
+    muted: boolean;
+  };
+}) {
+  const regenerate = useRegenerateTranscript(sessionId);
+  const { request: transcriptExportRequest } =
+    useSessionTranscriptRenderData(sessionId);
+  const { audioExists, deleteRecording, isDeletingRecording } =
+    AudioPlayer.useAudioPlayer();
+  const canCopyTranscript = Boolean(transcriptExportRequest);
+  const handleCopyTranscript = useCallback(async () => {
+    if (!transcriptExportRequest) {
+      return;
+    }
+
+    try {
+      const transcriptSegments = await buildTranscriptExportSegments(
+        transcriptExportRequest,
+      );
+      const transcriptText = formatTranscriptExportSegments(transcriptSegments);
+      if (!transcriptText) {
+        return;
+      }
+
+      await copyTextToClipboard(transcriptText, {
+        success: "Transcript copied to clipboard",
+        error: "Failed to copy transcript",
+      });
+    } catch (error) {
+      console.error("Failed to copy transcript", error);
+      sonnerToast.error("Failed to copy transcript");
+    }
+  }, [transcriptExportRequest]);
+  const handleDeleteRecording = useCallback(() => {
+    void deleteRecording();
+  }, [deleteRecording]);
+  const contextMenu = useMemo<MenuItemDef[]>(() => {
+    const items: MenuItemDef[] = [
+      {
+        id: `copy-transcript-${sessionId}`,
+        text: "Copy",
+        action: () => {
+          void handleCopyTranscript();
+        },
+        disabled: !canCopyTranscript,
+      },
+    ];
+
+    if (audioExists) {
+      items.push({
+        id: `regenerate-transcript-${sessionId}`,
+        text: "Regenerate",
+        action: () => {
+          void regenerate();
+        },
+      });
+      items.push({
+        id: `delete-recording-${sessionId}`,
+        text: "Delete recording",
+        action: handleDeleteRecording,
+        disabled: isDeletingRecording,
+      });
+    }
+
+    return items;
+  }, [
+    audioExists,
+    canCopyTranscript,
+    handleCopyTranscript,
+    handleDeleteRecording,
+    isDeletingRecording,
+    regenerate,
+    sessionId,
+  ]);
+  const showContextMenu = useNativeContextMenu(contextMenu);
+
+  return (
+    <HeaderViewTranscriptButton
+      isActive={isActive}
+      isTranscribing={isTranscribing}
       onClick={onClick}
       onContextMenu={showContextMenu}
-    >
-      <TruncatedTitle title={tabTitle} isActive={isActive} />
-      {isActive && regenerateIcon}
-    </NoteTab>,
+      live={live}
+    />
   );
 }
 
@@ -450,62 +856,41 @@ function useOpenTemplatesTab() {
   );
 }
 
-function CreateOtherFormatButton({
-  sessionId,
-  handleTabChange,
+function TemplatePickerPopover({
+  onSelectTemplate,
+  trigger,
 }: {
-  sessionId: string;
-  handleTabChange: (view: EditorView) => void;
+  onSelectTemplate: (selection: TemplateSelection) => void;
+  trigger: React.ReactNode;
 }) {
+  const { t } = useLingui();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const resultRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const sessionTitle = main.UI.useCell(
-    "sessions",
-    sessionId,
-    "title",
-    main.STORE_ID,
-  ) as string | undefined;
-  const rawMd = main.UI.useCell(
-    "sessions",
-    sessionId,
-    "raw_md",
-    main.STORE_ID,
-  ) as string | undefined;
-  const { data: transcriptSegments } = useTranscriptExportSegments(sessionId);
   const userTemplates = useUserTemplates();
   const createTemplate = useCreateTemplate();
-  const creatorName = useTemplateCreatorName();
-  const {
-    data: rawSuggestedTemplates = [],
-    isLoading: isSuggestedTemplatesLoading,
-  } = useWebResources<Record<string, unknown>>("templates");
-  const suggestedTemplates = useMemo(
+  const { data: rawWebTemplates = [] } =
+    useWebResources<Record<string, unknown>>("templates");
+  const webTemplates = useMemo(
     () =>
       filterWebTemplatesAgainstUserTemplates({
         userTemplates,
-        webTemplates: parseWebTemplates(rawSuggestedTemplates),
+        webTemplates: parseWebTemplates(rawWebTemplates),
       }),
-    [rawSuggestedTemplates, userTemplates],
+    [rawWebTemplates, userTemplates],
   );
   const openTemplatesTab = useOpenTemplatesTab();
 
   const handleUseTemplate = useCallback(
-    (templateId: string) => {
+    (selection: TemplateSelection) => {
       setOpen(false);
       setSearch("");
       resultRefs.current = [];
 
-      const service = getEnhancerService();
-      if (!service) return;
-
-      const result = service.enhance(sessionId, { templateId });
-      if (result.type === "started" || result.type === "already_active") {
-        handleTabChange({ type: "enhanced", id: result.noteId });
-      }
+      onSelectTemplate(selection);
     },
-    [sessionId, handleTabChange],
+    [onSelectTemplate],
   );
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
@@ -516,12 +901,13 @@ function CreateOtherFormatButton({
     }
   }, []);
 
-  const handleSuggestedTemplateClick = useCallback(
+  const handleWebTemplateClick = useCallback(
     async (template: WebTemplate) => {
       const templateId = await createTemplate({
         title: template.title,
         description: template.description,
         category: template.category,
+        icon: template.icon,
         targets: template.targets,
         sections: template.sections ?? [],
       });
@@ -529,7 +915,10 @@ function CreateOtherFormatButton({
         return;
       }
 
-      handleUseTemplate(templateId);
+      handleUseTemplate({
+        templateId,
+        title: template.title || "Untitled",
+      });
     },
     [createTemplate, handleUseTemplate],
   );
@@ -573,22 +962,6 @@ function CreateOtherFormatButton({
 
   const trimmedSearch = search.trim();
   const searchQuery = search.trim().toLowerCase();
-  const transcriptText = useMemo(
-    () => formatTranscriptExportSegments(transcriptSegments),
-    [transcriptSegments],
-  );
-  const meetingContent = useMemo(
-    () =>
-      [sessionTitle ?? "", extractPlainText(rawMd), transcriptText]
-        .filter((value) => value.trim().length > 0)
-        .join("\n\n"),
-    [rawMd, sessionTitle, transcriptText],
-  );
-  const suggestedTemplateRecommendations = useMemo(
-    () => rankSuggestedTemplates(suggestedTemplates, meetingContent),
-    [meetingContent, suggestedTemplates],
-  );
-
   const favoriteTemplates = useMemo(
     () => sortFavoriteTemplates(userTemplates),
     [userTemplates],
@@ -618,29 +991,13 @@ function CreateOtherFormatButton({
     );
   }, [otherTemplates, searchQuery]);
 
-  const filteredSuggestedTemplates = useMemo(() => {
-    if (!searchQuery) {
-      return suggestedTemplateRecommendations;
-    }
-
-    return suggestedTemplates.filter(
-      (template) =>
-        template.title?.toLowerCase().includes(searchQuery) ||
-        template.description?.toLowerCase().includes(searchQuery) ||
-        template.category?.toLowerCase().includes(searchQuery) ||
-        template.targets?.some((target) =>
-          target.toLowerCase().includes(searchQuery),
-        ),
-    );
-  }, [searchQuery, suggestedTemplateRecommendations, suggestedTemplates]);
-
   const hasSearch = searchQuery.length > 0;
   const filteredWebTemplates = useMemo(() => {
     if (!searchQuery) {
-      return suggestedTemplates;
+      return webTemplates;
     }
 
-    return suggestedTemplates.filter(
+    return webTemplates.filter(
       (template) =>
         template.title?.toLowerCase().includes(searchQuery) ||
         template.description?.toLowerCase().includes(searchQuery) ||
@@ -649,65 +1006,57 @@ function CreateOtherFormatButton({
           target.toLowerCase().includes(searchQuery),
         ),
     );
-  }, [searchQuery, suggestedTemplates]);
-  const libraryTemplates = useMemo<
+  }, [searchQuery, webTemplates]);
+  const templateItems = useMemo<
     Array<{
       key: string;
       title: string;
-      description?: string;
-      creatorLabel: string;
-      tags?: string[];
+      icon: TemplateIcon;
+      isFavorite?: boolean;
       onClick: () => void;
     }>
   >(() => {
+    const favoriteItems = filteredFavoriteTemplates.map((template) => ({
+      key: template.id,
+      title: template.title || "Untitled",
+      icon: template.icon,
+      isFavorite: true,
+      onClick: () =>
+        handleUseTemplate({
+          templateId: template.id,
+          title: template.title || "Untitled",
+        }),
+    }));
+
     const userItems = filteredOtherTemplates.map((template) => ({
       key: template.id,
       title: template.title || "Untitled",
-      description: template.description,
-      creatorLabel: getTemplateCreatorLabel({
-        isUserTemplate: true,
-        creatorName,
-      }),
-      tags: getTemplateTags(template),
-      onClick: () => handleUseTemplate(template.id),
+      icon: template.icon,
+      onClick: () =>
+        handleUseTemplate({
+          templateId: template.id,
+          title: template.title || "Untitled",
+        }),
     }));
 
-    const suggestedSlugs = new Set(
-      !hasSearch
-        ? filteredSuggestedTemplates.map(
-            (template, index) => template.slug || `suggested-${index}`,
-          )
-        : [],
-    );
+    const webItems = filteredWebTemplates.map((template, index) => ({
+      key: template.slug || `library-${index}`,
+      title: template.title || "Untitled",
+      icon: template.icon,
+      onClick: () => handleWebTemplateClick(template),
+    }));
 
-    const webItems = filteredWebTemplates
-      .filter((template, index) => {
-        if (hasSearch) {
-          return true;
-        }
-
-        return !suggestedSlugs.has(template.slug || `suggested-${index}`);
-      })
-      .map((template, index) => ({
-        key: template.slug || `library-${index}`,
-        title: template.title || "Untitled",
-        description: template.description,
-        creatorLabel: getTemplateCreatorLabel({ isUserTemplate: false }),
-        tags: getTemplateTags(template),
-        onClick: () => handleSuggestedTemplateClick(template),
-      }));
-
-    return [...userItems, ...webItems].sort((a, b) =>
+    const otherItems = [...userItems, ...webItems].sort((a, b) =>
       a.title.localeCompare(b.title),
     );
+
+    return [...favoriteItems, ...otherItems];
   }, [
-    creatorName,
+    filteredFavoriteTemplates,
     filteredOtherTemplates,
-    filteredSuggestedTemplates,
     filteredWebTemplates,
-    handleSuggestedTemplateClick,
+    handleWebTemplateClick,
     handleUseTemplate,
-    hasSearch,
   ]);
   const resultSections = useMemo<
     Array<{
@@ -715,63 +1064,54 @@ function CreateOtherFormatButton({
       title: string;
       icon?: React.ReactNode;
       uppercase?: boolean;
+      showHeader?: boolean;
       emptyMessage?: string;
       items: Array<{
         key: string;
         title: string;
-        description?: string;
-        creatorLabel?: string;
-        tags?: string[];
+        icon: TemplateIcon;
+        isFavorite?: boolean;
         onClick: () => void;
       }>;
     }>
   >(() => {
+    const autoSection = {
+      key: "auto",
+      title: "Auto",
+      showHeader: false,
+      items: [
+        {
+          key: "auto",
+          title: "Auto",
+          icon: {
+            type: "icon",
+            value: "sparkles",
+            color: "#9ca3af",
+          } satisfies TemplateIcon,
+          onClick: () =>
+            handleUseTemplate({
+              templateId: null,
+              title: "Auto",
+            }),
+        },
+      ],
+    };
+
     if (!hasSearch) {
       return [
+        autoSection,
         {
-          key: "favorite",
-          title: "Favorites",
-          items: filteredFavoriteTemplates.map((template) => ({
-            key: template.id,
-            title: template.title || "Untitled",
-            description: template.description,
-            creatorLabel: getTemplateCreatorLabel({
-              isUserTemplate: true,
-              creatorName,
-            }),
-            tags: getTemplateTags(template),
-            onClick: () => handleUseTemplate(template.id),
-          })),
-          emptyMessage: "No favorite templates yet",
+          key: "templates",
+          title: "Templates",
+          showHeader: false,
+          items: templateItems,
+          emptyMessage: "No templates yet",
         },
-        {
-          key: "suggested",
-          title: "Suggested",
-          items: filteredSuggestedTemplates.map((template, index) => ({
-            key: template.slug || `suggested-${index}`,
-            title: template.title || "Untitled",
-            description: template.description,
-            creatorLabel: getTemplateCreatorLabel({ isUserTemplate: false }),
-            tags: getTemplateTags(template),
-            onClick: () => handleSuggestedTemplateClick(template),
-          })),
-          emptyMessage: isSuggestedTemplatesLoading
-            ? "Loading suggestions..."
-            : "No suggested templates yet",
-        },
-        ...(libraryTemplates.length > 0
-          ? [
-              {
-                key: "library",
-                title: "Templates",
-                items: libraryTemplates,
-              },
-            ]
-          : []),
       ];
     }
 
     return [
+      autoSection,
       {
         key: "create",
         title: "Create new template",
@@ -781,49 +1121,27 @@ function CreateOtherFormatButton({
           {
             key: `create-${trimmedSearch}`,
             title: trimmedSearch,
+            icon: DEFAULT_TEMPLATE_ICON,
             onClick: () => handleCreateTemplate(trimmedSearch),
           },
         ],
       },
-      ...(filteredFavoriteTemplates.length > 0
+      ...(templateItems.length > 0
         ? [
             {
-              key: "favorite",
-              title: "Favorites",
-              items: filteredFavoriteTemplates.map((template) => ({
-                key: template.id,
-                title: template.title || "Untitled",
-                description: template.description,
-                creatorLabel: getTemplateCreatorLabel({
-                  isUserTemplate: true,
-                  creatorName,
-                }),
-                tags: getTemplateTags(template),
-                onClick: () => handleUseTemplate(template.id),
-              })),
-            },
-          ]
-        : []),
-      ...(libraryTemplates.length > 0
-        ? [
-            {
-              key: "library",
+              key: "templates",
               title: "Templates",
-              items: libraryTemplates,
+              showHeader: false,
+              items: templateItems,
             },
           ]
         : []),
     ];
   }, [
-    creatorName,
-    filteredFavoriteTemplates,
-    filteredSuggestedTemplates,
     handleCreateTemplate,
-    handleSuggestedTemplateClick,
     handleUseTemplate,
     hasSearch,
-    isSuggestedTemplatesLoading,
-    libraryTemplates,
+    templateItems,
     trimmedSearch,
   ]);
   const navigableResults = useMemo(
@@ -877,29 +1195,14 @@ function CreateOtherFormatButton({
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger asChild>
-        <button
-          data-main-area-window-drag-region
-          data-tauri-drag-region="false"
-          className={cn([
-            "relative shrink-0 px-1 py-0.5 text-xs font-medium whitespace-nowrap transition-all duration-200 select-none",
-            SESSION_NOTE_TAB_CLASSNAME,
-            "text-muted-foreground hover:text-foreground",
-            "flex items-center gap-1",
-            "border-b-2 border-transparent",
-          ])}
-        >
-          <PlusIcon size={14} />
-          <span>Use template</span>
-        </button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent variant="app" className="w-80" align="start">
         <div className="flex flex-col gap-1">
           <AppFloatingPanel className="flex flex-col overflow-hidden">
-            <div className="border-border border-b py-2">
+            <div className="border-border border-b py-1">
               <div
                 className={cn([
-                  "bg-card flex h-9 items-center gap-2 rounded-md px-3",
+                  "flex h-8 items-center gap-2 rounded-md px-2.5",
                 ])}
               >
                 <SearchIcon className="text-muted-foreground h-4 w-4" />
@@ -910,7 +1213,7 @@ function CreateOtherFormatButton({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={handleSearchInputKeyDown}
-                  placeholder="Search templates..."
+                  placeholder={t`Search templates...`}
                   className="placeholder:text-muted-foreground flex-1 bg-transparent text-sm focus:outline-hidden"
                 />
                 {search && (
@@ -926,17 +1229,16 @@ function CreateOtherFormatButton({
 
             <div className="relative">
               <div
-                className={cn([
-                  "scroll-fade-y scrollbar-hide max-h-80 overflow-y-auto p-2",
-                ])}
+                className={cn(["scroll-fade-y max-h-80 overflow-y-auto p-1.5"])}
               >
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-0">
                   {resultSections.map((section) => (
                     <TemplateSection
                       key={section.key}
                       title={section.title}
                       icon={section.icon}
                       uppercase={section.uppercase}
+                      showHeader={section.showHeader}
                     >
                       {section.items.length > 0 ? (
                         section.items.map((item) => {
@@ -950,9 +1252,8 @@ function CreateOtherFormatButton({
                                 resultRefs.current[itemIndex] = node;
                               }}
                               title={item.title}
-                              description={item.description}
-                              creatorLabel={item.creatorLabel}
-                              tags={item.tags}
+                              icon={item.icon}
+                              isFavorite={item.isFavorite}
                               onClick={item.onClick}
                               onKeyDown={(e) =>
                                 handleResultKeyDown(e, itemIndex)
@@ -979,7 +1280,7 @@ function CreateOtherFormatButton({
               "text-muted-foreground hover:bg-accent hover:text-foreground transition-colors",
             ])}
           >
-            See all templates
+            {t`See all templates`}
             <ChevronRightIcon className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -993,33 +1294,43 @@ export function Header({
   editorTabs,
   currentTab,
   handleTabChange,
+  isTranscribing = false,
 }: {
   sessionId: string;
   editorTabs: EditorView[];
   currentTab: EditorView;
   handleTabChange: (view: EditorView) => void;
+  isTranscribing?: boolean;
 }) {
-  const sessionMode = useListener((state) => state.getSessionMode(sessionId));
-  const isLiveProcessing = sessionMode === "active";
-  const store = main.UI.useStore(main.STORE_ID);
+  const { t } = useLingui();
   const primaryEnhancedTabId = editorTabs.find(
     (view): view is Extract<EditorView, { type: "enhanced" }> =>
       view.type === "enhanced",
   )?.id;
-
-  if (editorTabs.length === 1 && editorTabs[0].type === "raw") {
-    return null;
-  }
+  const shouldUseViewSwitcher = editorTabs.length > 1;
 
   return (
-    <div className="flex flex-col">
-      <div className="flex items-center justify-between gap-2">
-        <div className="relative min-w-0 flex-1">
-          <div className="scroll-fade-x scrollbar-hide flex items-center gap-1 overflow-x-auto">
+    <div data-tauri-drag-region className="flex flex-col pl-1">
+      <div
+        data-tauri-drag-region
+        className="flex items-center justify-between gap-2"
+      >
+        <div data-tauri-drag-region className="relative min-w-0 flex-1">
+          <div
+            role="group"
+            aria-label={t`Session note views`}
+            data-tauri-drag-region="false"
+            className={cn([
+              "pointer-events-auto relative z-10 w-fit max-w-full overflow-visible",
+              shouldUseViewSwitcher
+                ? "bg-foreground/10 dark:bg-accent/55 flex h-[30px] items-center gap-[2px] rounded-full p-[2px]"
+                : null,
+            ])}
+          >
             {editorTabs.map((view, index) => {
               if (view.type === "enhanced") {
                 return (
-                  <HeaderTabEnhanced
+                  <HeaderViewEnhanced
                     key={`enhanced-${view.id}`}
                     sessionId={sessionId}
                     enhancedNoteId={view.id}
@@ -1036,9 +1347,17 @@ export function Header({
                               handleTabChange(previousView);
                             }
 
-                            store?.delRow("enhanced_notes", view.id);
+                            void deleteEnhancedNote(view.id).catch((error) => {
+                              console.error(
+                                "[session-header] failed to remove summary",
+                                error,
+                              );
+                            });
                           }
                         : undefined
+                    }
+                    onSelectNote={(enhancedNoteId) =>
+                      handleTabChange({ type: "enhanced", id: enhancedNoteId })
                     }
                     isActive={
                       currentTab.type === "enhanced" &&
@@ -1051,10 +1370,23 @@ export function Header({
 
               if (view.type === "raw") {
                 return (
-                  <HeaderTabRaw
+                  <HeaderViewRaw
                     key={view.type}
                     sessionId={sessionId}
                     isActive={currentTab.type === view.type}
+                    standalone={!shouldUseViewSwitcher}
+                    onClick={() => handleTabChange(view)}
+                  />
+                );
+              }
+
+              if (view.type === "transcript") {
+                return (
+                  <HeaderViewTranscript
+                    key={view.type}
+                    sessionId={sessionId}
+                    isActive={currentTab.type === view.type}
+                    isTranscribing={isTranscribing}
                     onClick={() => handleTabChange(view)}
                   />
                 );
@@ -1062,12 +1394,6 @@ export function Header({
 
               return null;
             })}
-            {!isLiveProcessing && (
-              <CreateOtherFormatButton
-                sessionId={sessionId}
-                handleTabChange={handleTabChange}
-              />
-            )}
           </div>
         </div>
       </div>
@@ -1076,112 +1402,46 @@ export function Header({
 }
 
 export function useEditorTabs({
+  audioExists = false,
   sessionId,
 }: {
+  audioExists?: boolean;
   sessionId: string;
 }): EditorView[] {
   useEnsureDefaultSummary(sessionId);
+  const canShowTranscript = useCanShowTranscript(sessionId, { audioExists });
 
-  const sessionMode = useListener((state) => state.getSessionMode(sessionId));
-  const hasTranscript = useHasTranscript(sessionId);
-  const enhancedNoteIds = main.UI.useSliceRowIds(
-    main.INDEXES.enhancedNotesBySession,
-    sessionId,
-    main.STORE_ID,
+  const enhancedNoteIds = useEnhancedNoteRecords(sessionId).map(
+    (note) => note.id,
   );
 
-  if (sessionMode === "active") {
-    return [{ type: "raw" }];
-  }
-
-  if (hasTranscript) {
-    const enhancedTabs: EditorView[] = (enhancedNoteIds || []).map((id) => ({
-      type: "enhanced",
-      id,
-    }));
-    return [...enhancedTabs, { type: "raw" }];
-  }
-
-  return [{ type: "raw" }];
+  return createEditorTabs({
+    enhancedNoteIds,
+    canShowTranscript,
+  });
 }
 
-function useEnhanceLogic(sessionId: string, enhancedNoteId: string) {
-  const model = useLanguageModel("enhance");
-  const llmStatus = useLLMConnectionStatus();
-  const taskId = createTaskId(enhancedNoteId, "enhance");
-  const [missingModelError, setMissingModelError] = useState<Error | null>(
-    null,
-  );
+export function createEditorTabs({
+  enhancedNoteIds,
+  canShowTranscript,
+}: {
+  enhancedNoteIds: string[];
+  canShowTranscript: boolean;
+}): EditorView[] {
+  const enhancedTabs: EditorView[] = enhancedNoteIds.map((id) => ({
+    type: "enhanced",
+    id,
+  }));
 
-  const noteTemplateId =
-    (main.UI.useCell(
-      "enhanced_notes",
-      enhancedNoteId,
-      "template_id",
-      main.STORE_ID,
-    ) as string | undefined) || undefined;
-
-  const enhanceTask = useAITaskTask(taskId, "enhance");
-
-  const onRegenerate = useCallback(
-    async (templateId: string | null) => {
-      if (!model) {
-        setMissingModelError(
-          new Error("Intelligence provider not configured."),
-        );
-        return;
-      }
-
-      setMissingModelError(null);
-
-      void analyticsCommands.event({
-        event: "note_enhanced",
-        is_auto: false,
-      });
-
-      await enhanceTask.start({
-        model,
-        args: {
-          sessionId,
-          enhancedNoteId,
-          templateId: templateId ?? noteTemplateId,
-        },
-      });
-    },
-    [model, enhanceTask.start, sessionId, enhancedNoteId, noteTemplateId],
-  );
-
-  useEffect(() => {
-    if (model && missingModelError) {
-      setMissingModelError(null);
-    }
-  }, [model, missingModelError]);
-
-  const isConfigError = shouldShowEmptySummaryConfigError(llmStatus);
-
-  const isIdleWithConfigError = enhanceTask.isIdle && isConfigError;
-
-  const error = missingModelError ?? enhanceTask.error;
-  const isError =
-    !!missingModelError || enhanceTask.isError || isIdleWithConfigError;
-
-  return {
-    isGenerating: enhanceTask.isGenerating,
-    isError,
-    error,
-    onRegenerate,
-    onCancel: enhanceTask.cancel,
-  };
-}
-
-function getTemplateTags(template: { category?: string; targets?: string[] }) {
   return [
-    ...new Set([
-      ...(template.category ? [template.category] : []),
-      ...(template.targets ?? []),
-    ]),
+    ...enhancedTabs,
+    { type: "raw" },
+    ...(canShowTranscript ? [{ type: "transcript" } as const] : []),
   ];
 }
+
+const useEnhanceLogic = (sessionId: string, enhancedNoteId: string) =>
+  useEnhancedNoteActions({ sessionId, enhancedNoteId });
 
 function matchesTemplateSearch(
   template: {
@@ -1223,184 +1483,35 @@ function sortOtherTemplates<T extends { pinned?: boolean; title?: string }>(
     .sort((a, b) => (a.title || "").localeCompare(b.title || ""));
 }
 
-const TEMPLATE_SUGGESTION_STOP_WORDS = new Set([
-  "about",
-  "after",
-  "agenda",
-  "also",
-  "and",
-  "before",
-  "between",
-  "call",
-  "customer",
-  "discussion",
-  "discussions",
-  "follow",
-  "for",
-  "from",
-  "have",
-  "into",
-  "meeting",
-  "meetings",
-  "notes",
-  "plan",
-  "review",
-  "session",
-  "sessions",
-  "template",
-  "templates",
-  "that",
-  "their",
-  "them",
-  "this",
-  "with",
-  "your",
-]);
-
-function rankSuggestedTemplates(
-  templates: WebTemplate[],
-  meetingContent: string,
-) {
-  if (templates.length <= 3) {
-    return templates;
-  }
-
-  const normalizedContent = normalizeTemplateSuggestionText(meetingContent);
-  if (!normalizedContent) {
-    return templates.slice(0, 3);
-  }
-
-  const rankedTemplates = templates
-    .map((template, index) => ({
-      template,
-      index,
-      score: getSuggestedTemplateScore(template, normalizedContent),
-    }))
-    .sort((a, b) => {
-      if (b.score !== a.score) {
-        return b.score - a.score;
-      }
-      return a.index - b.index;
-    });
-
-  if (rankedTemplates[0]?.score === 0) {
-    return templates.slice(0, 3);
-  }
-
-  return rankedTemplates.slice(0, 3).map(({ template }) => template);
-}
-
-function getSuggestedTemplateScore(
-  template: WebTemplate,
-  normalizedContent: string,
-) {
-  let score = 0;
-
-  const title = normalizeTemplateSuggestionText(template.title);
-  const category = normalizeTemplateSuggestionText(template.category);
-
-  if (title && normalizedContent.includes(title)) {
-    score += 12;
-  }
-
-  if (category && normalizedContent.includes(category)) {
-    score += 6;
-  }
-
-  template.targets?.forEach((target) => {
-    const normalizedTarget = normalizeTemplateSuggestionText(target);
-    if (normalizedTarget && normalizedContent.includes(normalizedTarget)) {
-      score += 4;
-    }
-  });
-
-  score += getTemplateSuggestionTokenMatches(
-    normalizedContent,
-    template.title,
-    3,
-  );
-  score += getTemplateSuggestionTokenMatches(
-    normalizedContent,
-    template.category,
-    2,
-  );
-  score += getTemplateSuggestionTokenMatches(
-    normalizedContent,
-    template.description,
-    1,
-  );
-
-  template.targets?.forEach((target) => {
-    score += getTemplateSuggestionTokenMatches(normalizedContent, target, 2);
-  });
-
-  return score;
-}
-
-function getTemplateSuggestionTokenMatches(
-  normalizedContent: string,
-  value: string | undefined,
-  weight: number,
-) {
-  return tokenizeTemplateSuggestionText(value).reduce((score, token) => {
-    if (normalizedContent.includes(token)) {
-      return score + weight;
-    }
-    return score;
-  }, 0);
-}
-
-function tokenizeTemplateSuggestionText(value: string | undefined) {
-  return Array.from(
-    new Set(
-      normalizeTemplateSuggestionText(value)
-        .split(/\s+/)
-        .filter(
-          (token) =>
-            token.length > 2 && !TEMPLATE_SUGGESTION_STOP_WORDS.has(token),
-        ),
-    ),
-  );
-}
-
-function normalizeTemplateSuggestionText(value: string | undefined) {
-  return (value ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function TemplateSection({
   title,
   children,
   icon,
   uppercase = true,
+  showHeader = true,
 }: {
   title: string;
   children: React.ReactNode;
   icon?: React.ReactNode;
   uppercase?: boolean;
+  showHeader?: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-2 px-2">
-        {icon ??
-          (title === "Suggested templates" ? (
-            <LightbulbIcon className="h-3.5 w-3.5 text-amber-500" />
-          ) : title === "Favorite templates" ? (
-            <HeartIcon className="h-3.5 w-3.5 text-rose-500" />
-          ) : null)}
-        <p
-          className={cn([
-            "text-muted-foreground font-mono text-[11px] font-medium tracking-wide",
-            uppercase && "uppercase",
-          ])}
-        >
-          {title}
-        </p>
-      </div>
-      <div className="flex flex-col gap-1">{children}</div>
+    <div className="flex flex-col gap-0.5">
+      {showHeader ? (
+        <div className="flex items-center gap-2 px-2">
+          {icon}
+          <p
+            className={cn([
+              "text-muted-foreground font-mono text-[11px] font-medium tracking-wide",
+              uppercase && "uppercase",
+            ])}
+          >
+            {title}
+          </p>
+        </div>
+      ) : null}
+      <div className="flex flex-col gap-0">{children}</div>
     </div>
   );
 }
@@ -1408,17 +1519,15 @@ function TemplateSection({
 function TemplateResultButton({
   buttonRef,
   title,
-  description,
-  creatorLabel,
-  tags,
+  icon,
+  isFavorite = false,
   onClick,
   onKeyDown,
 }: {
   buttonRef?: React.Ref<HTMLButtonElement>;
   title: string;
-  description?: string;
-  creatorLabel?: string;
-  tags?: string[];
+  icon: TemplateIcon;
+  isFavorite?: boolean;
   onClick: () => void;
   onKeyDown?: (e: React.KeyboardEvent<HTMLButtonElement>) => void;
 }) {
@@ -1426,36 +1535,21 @@ function TemplateResultButton({
     <button
       ref={buttonRef}
       className={cn([
-        "hover:bg-accent focus:bg-muted w-full rounded-md px-3 py-2 text-left transition-colors focus:outline-hidden",
-        "flex flex-col gap-0.5",
+        "hover:bg-accent focus:bg-muted h-8 w-full rounded-md px-2.5 text-left transition-colors focus:outline-hidden",
+        "flex items-center gap-1.5",
       ])}
       onClick={onClick}
       onKeyDown={onKeyDown}
     >
-      <span className="text-foreground truncate text-sm font-medium">
+      <TemplateIconGlyph icon={icon} className="size-4 text-sm" />
+      <span className="text-foreground min-w-0 truncate text-sm font-medium">
         {title}
       </span>
-      {description ? (
-        <span className="text-muted-foreground line-clamp-2 text-xs">
-          {description}
-        </span>
-      ) : null}
-      {creatorLabel ? (
-        <span className="text-muted-foreground text-[11px]">
-          {creatorLabel}
-        </span>
-      ) : null}
-      {tags && tags.length > 0 ? (
-        <span className="mt-1 flex flex-wrap gap-1">
-          {tags.map((tag, index) => (
-            <span
-              key={`${tag}-${index}`}
-              className="bg-muted text-muted-foreground rounded-xs px-1.5 py-0.5 text-[11px]"
-            >
-              {tag}
-            </span>
-          ))}
-        </span>
+      {isFavorite ? (
+        <HeartIcon
+          aria-hidden
+          className="size-3.5 shrink-0 fill-rose-500 text-rose-500"
+        />
       ) : null}
     </button>
   );

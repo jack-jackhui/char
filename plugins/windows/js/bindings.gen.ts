@@ -37,19 +37,6 @@ export const commands = {
       else return { status: "error", error: e as any };
     }
   },
-  async setShowAppInDock(show: boolean): Promise<Result<null, string>> {
-    try {
-      return {
-        status: "ok",
-        data: await TAURI_INVOKE("plugin:windows|set_show_app_in_dock", {
-          show,
-        }),
-      };
-    } catch (e) {
-      if (e instanceof Error) throw e;
-      else return { status: "error", error: e as any };
-    }
-  },
   async windowNavigate(
     window: AppWindow,
     path: string,
@@ -163,6 +150,7 @@ export const commands = {
     maxCurrentWidth: number | null,
     checkMonitorSpace: boolean,
     expandLeft: boolean,
+    restoreOnClose: boolean,
   ): Promise<Result<null, string>> {
     try {
       return {
@@ -172,6 +160,7 @@ export const commands = {
           maxCurrentWidth,
           checkMonitorSpace,
           expandLeft,
+          restoreOnClose,
         }),
       };
     } catch (e) {
@@ -184,6 +173,19 @@ export const commands = {
       return {
         status: "ok",
         data: await TAURI_INVOKE("plugin:windows|window_restore_width"),
+      };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: "error", error: e as any };
+    }
+  },
+  async setShowAppInDock(show: boolean): Promise<Result<null, string>> {
+    try {
+      return {
+        status: "ok",
+        data: await TAURI_INVOKE("plugin:windows|set_show_app_in_dock", {
+          show,
+        }),
       };
     } catch (e) {
       if (e instanceof Error) throw e;
@@ -227,6 +229,43 @@ export const commands = {
       else return { status: "error", error: e as any };
     }
   },
+  async liveCaptionShow(): Promise<Result<null, string>> {
+    try {
+      return {
+        status: "ok",
+        data: await TAURI_INVOKE("plugin:windows|live_caption_show"),
+      };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: "error", error: e as any };
+    }
+  },
+  async liveCaptionHide(): Promise<Result<null, string>> {
+    try {
+      return {
+        status: "ok",
+        data: await TAURI_INVOKE("plugin:windows|live_caption_hide"),
+      };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: "error", error: e as any };
+    }
+  },
+  async liveCaptionUpdate(
+    state: LiveCaptionState,
+  ): Promise<Result<null, string>> {
+    try {
+      return {
+        status: "ok",
+        data: await TAURI_INVOKE("plugin:windows|live_caption_update", {
+          state,
+        }),
+      };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: "error", error: e as any };
+    }
+  },
   async devtoolsPanelShow(): Promise<Result<null, string>> {
     try {
       return {
@@ -256,6 +295,7 @@ export const commands = {
 export const events = __makeEvents__<{
   devtoolsPanelAction: DevtoolsPanelAction;
   floatingBarOpenMain: FloatingBarOpenMain;
+  floatingBarSettingsChange: FloatingBarSettingsChange;
   floatingBarStop: FloatingBarStop;
   navigate: Navigate;
   openTab: OpenTab;
@@ -264,6 +304,7 @@ export const events = __makeEvents__<{
 }>({
   devtoolsPanelAction: "plugin:windows:devtools-panel-action",
   floatingBarOpenMain: "plugin:windows:floating-bar-open-main",
+  floatingBarSettingsChange: "plugin:windows:floating-bar-settings-change",
   floatingBarStop: "plugin:windows:floating-bar-stop",
   navigate: "plugin:windows:navigate",
   openTab: "plugin:windows:open-tab",
@@ -281,7 +322,10 @@ export type Anchor =
   | "BottomRight"
   | "BottomLeft"
   | "Center";
-export type AppWindow = { type: "main" } | { type: "composer" };
+export type AppWindow =
+  | { type: "main" }
+  | { type: "composer" }
+  | { type: "note"; value: string };
 export type ChangelogState = { previous: string | null; current: string };
 export type ContactsSelection =
   | { type: "person"; id: string }
@@ -294,10 +338,43 @@ export type EditorView =
   | { type: "enhanced"; id: string }
   | { type: "attachments" };
 export type ExtensionsState = { selectedExtension: string | null };
+export type FloatingBarColorScheme = "light" | "dark";
 export type FloatingBarOpenMain = Record<string, never>;
-export type FloatingBarState = { amplitude: number; status: FloatingBarStatus };
+export type FloatingBarSettingsChange = {
+  floatingBarOpacity: number | null;
+  liveCaptionOpacity: number | null;
+  liveCaptionWidth: number | null;
+  liveCaptionLineCount: number | null;
+  liveCaptionPosition: LiveCaptionPosition | null;
+  liveCaptionMinimized: boolean | null;
+};
+export type FloatingBarState = {
+  amplitude: number;
+  title: string;
+  status: FloatingBarStatus;
+  colorScheme: FloatingBarColorScheme;
+  opacity: number;
+  liveCaptionOpacity: number;
+  liveCaptionWidth: number;
+  liveCaptionLineCount: number;
+  liveCaptionPosition: LiveCaptionPosition;
+  liveCaptionMinimized: boolean;
+  liveCaptionToggleVisible: boolean;
+  transcriptBubbles: FloatingTranscriptBubble[];
+};
 export type FloatingBarStatus = "recording" | "error";
 export type FloatingBarStop = Record<string, never>;
+export type FloatingTranscriptBubble = {
+  id: string;
+  speakerLabel: string;
+  text: string;
+  isSelf: boolean;
+  isFinal: boolean;
+  startMs: number;
+  endMs: number;
+  overlapsPrevious: boolean;
+  overlapsNext: boolean;
+};
 export type JsonValue =
   | null
   | boolean
@@ -305,6 +382,21 @@ export type JsonValue =
   | string
   | JsonValue[]
   | Partial<{ [key in string]: JsonValue }>;
+export type LiveCaptionPosition =
+  | "topCenter"
+  | "topLeft"
+  | "topRight"
+  | "bottomLeft"
+  | "bottomRight"
+  | "bottomCenter";
+export type LiveCaptionState = {
+  text: string;
+  opacity: number;
+  width: number;
+  lineCount: number;
+  position: LiveCaptionPosition;
+  minimized: boolean;
+};
 export type Navigate = {
   path: string;
   search: Partial<{ [key in string]: JsonValue }> | null;

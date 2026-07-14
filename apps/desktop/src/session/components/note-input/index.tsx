@@ -1,12 +1,11 @@
-import type { EditorView } from "prosemirror-view";
 import {
   forwardRef,
   type UIEventHandler,
   useCallback,
+  useDeferredValue,
   useEffect,
   useImperativeHandle,
   useRef,
-  useState,
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 
@@ -18,10 +17,11 @@ import { Header, useEditorTabs } from "./header";
 import { RawEditor } from "./raw";
 import { SearchBar } from "./search/bar";
 import { useSearch } from "./search/context";
+import { Transcript } from "./transcript";
 
-import { useCaretNearBottom } from "~/session/components/caret-position-context";
 import { useCurrentNoteTab } from "~/session/components/shared";
 import { useScrollPreservation } from "~/shared/hooks/useScrollPreservation";
+import type { SessionMode } from "~/store/zustand/listener/general";
 import { type Tab, useTabs } from "~/store/zustand/tabs";
 import { type EditorView as TabEditorView } from "~/store/zustand/tabs/schema";
 import { useListener } from "~/stt/contexts";
@@ -31,251 +31,310 @@ export interface NoteInputHandle {
   focusAtStart: () => void;
   focusAtPixelWidth: (pixelWidth: number) => void;
   insertAtStartAndFocus: (content: string) => void;
+  prepareForTabChange: () => void;
 }
 
-export const NoteInput = forwardRef<
-  NoteInputHandle,
-  {
-    tab: Extract<Tab, { type: "sessions" }>;
-    onNavigateToTitle?: (pixelWidth?: number) => void;
-    onScroll?: UIEventHandler<HTMLDivElement>;
-  }
->(({ tab, onNavigateToTitle, onScroll }, ref) => {
-  const editorTabs = useEditorTabs({ sessionId: tab.id });
-  const updateSessionTabState = useTabs((state) => state.updateSessionTabState);
-  const internalEditorRef = useRef<NoteEditorRef>(null);
-  const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const [view, setView] = useState<EditorView | null>(null);
+type NoteInputProps = {
+  tab: Extract<Tab, { type: "sessions" }>;
+  rawMd: string;
+  sessionTitle: string;
+  onNavigateToTitle?: (pixelWidth?: number) => void;
+  onScroll?: UIEventHandler<HTMLDivElement>;
+  editorTabs?: TabEditorView[];
+  currentTab?: TabEditorView;
+  handleTabChange?: (view: TabEditorView) => void;
+  hideHeader?: boolean;
+  sessionMode?: SessionMode;
+};
 
-  const sessionId = tab.id;
+export function shouldShowTranscriptTabSpinner(sessionMode: SessionMode) {
+  return sessionMode === "finalizing" || sessionMode === "running_batch";
+}
 
-  const tabRef = useRef(tab);
-  tabRef.current = tab;
-
-  const currentTab: TabEditorView = useCurrentNoteTab(tab);
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      focus: () => internalEditorRef.current?.commands.focus(),
-      focusAtStart: () => internalEditorRef.current?.commands.focusAtStart(),
-      focusAtPixelWidth: (px) =>
-        internalEditorRef.current?.commands.focusAtPixelWidth(px),
-      insertAtStartAndFocus: (content) =>
-        internalEditorRef.current?.commands.insertAtStartAndFocus(content),
-    }),
-    [currentTab],
-  );
-
-  const sessionMode = useListener((state) => state.getSessionMode(sessionId));
-  const isMeetingInProgress =
-    sessionMode === "active" ||
-    sessionMode === "finalizing" ||
-    sessionMode === "running_batch";
-
-  const { scrollRef, onBeforeTabChange } = useScrollPreservation(
-    currentTab.type === "enhanced"
-      ? `enhanced-${currentTab.id}`
-      : currentTab.type,
-  );
-
-  const handleTabChange = useCallback(
-    (tabView: TabEditorView) => {
-      onBeforeTabChange();
-      updateSessionTabState(tabRef.current, {
-        ...tabRef.current.state,
-        view: tabView,
-      });
-    },
-    [onBeforeTabChange, updateSessionTabState],
-  );
-
-  useTabShortcuts({
-    editorTabs,
-    currentTab,
-    handleTabChange,
-  });
-
-  useEffect(() => {
-    if (currentTab.type === "raw" && isMeetingInProgress) {
-      requestAnimationFrame(() => {
-        internalEditorRef.current?.commands.focus();
-      });
-    }
-  }, [currentTab, isMeetingInProgress]);
-
-  const handleViewReady = useCallback((editorView: EditorView) => {
-    setView(editorView);
-  }, []);
-
-  const handleViewDisposed = useCallback((editorView: EditorView) => {
-    setView((currentView) => (currentView === editorView ? null : currentView));
-  }, []);
-
-  useCaretNearBottom({
-    view,
-    container,
-    enabled: true,
-  });
-
-  const search = useSearch();
-  const showSearchBar = search?.isVisible ?? false;
-
-  useEffect(() => {
-    search?.close();
-  }, [currentTab]);
-
-  const handleContainerClick = () => {
-    internalEditorRef.current?.commands.focus();
-  };
-
-  return (
-    <div className="-mx-2 flex h-full flex-col">
-      <div className="relative px-2">
-        <Header
-          sessionId={sessionId}
-          editorTabs={editorTabs}
-          currentTab={currentTab}
-          handleTabChange={handleTabChange}
+export const NoteInput = forwardRef<NoteInputHandle, NoteInputProps>(
+  function NoteInput(props, ref) {
+    if (
+      props.editorTabs &&
+      props.currentTab &&
+      props.handleTabChange &&
+      props.sessionMode !== undefined
+    ) {
+      return (
+        <NoteInputContent
+          {...props}
+          ref={ref}
+          editorTabs={props.editorTabs}
+          currentTab={props.currentTab}
+          commitTabChange={props.handleTabChange}
+          sessionMode={props.sessionMode}
         />
-      </div>
+      );
+    }
 
-      {showSearchBar && (
-        <div className="px-3 pt-1">
-          <SearchBar editorRef={internalEditorRef} />
-        </div>
-      )}
+    return <NoteInputWithDerivedState {...props} ref={ref} />;
+  },
+);
 
-      <div className="relative flex-1 overflow-hidden">
-        <div
-          ref={(node) => {
-            scrollRef.current = node;
-            setContainer(node);
-          }}
-          onClick={handleContainerClick}
-          onScroll={onScroll}
-          className={cn([
-            "h-full px-3",
-            "scroll-fade-y overflow-auto",
-            "pt-2",
-            "pb-6",
-          ])}
-        >
-          {currentTab.type === "enhanced" && (
-            <Enhanced
-              ref={internalEditorRef}
-              sessionId={sessionId}
-              enhancedNoteId={currentTab.id}
-              onNavigateToTitle={onNavigateToTitle}
-              onViewReady={handleViewReady}
-              onViewDisposed={handleViewDisposed}
-            />
-          )}
-          {currentTab.type === "raw" && (
-            <RawEditor
-              ref={internalEditorRef}
-              sessionId={sessionId}
-              onNavigateToTitle={onNavigateToTitle}
-              onViewReady={handleViewReady}
-              onViewDisposed={handleViewDisposed}
-            />
-          )}
-        </div>
-      </div>
-    </div>
-  );
-});
+const NoteInputWithDerivedState = forwardRef<NoteInputHandle, NoteInputProps>(
+  function NoteInputWithDerivedState(
+    { tab, editorTabs, currentTab, handleTabChange, ...props },
+    ref,
+  ) {
+    const fallbackEditorTabs = useEditorTabs({ sessionId: tab.id });
+    const fallbackCurrentTab: TabEditorView = useCurrentNoteTab(tab);
+    const updateSessionTabState = useTabs(
+      (state) => state.updateSessionTabState,
+    );
+    const tabRef = useRef(tab);
+    tabRef.current = tab;
+    const sessionMode = useListener((state) => state.getSessionMode(tab.id));
 
-function useTabShortcuts({
-  editorTabs,
-  currentTab,
-  handleTabChange,
-}: {
-  editorTabs: TabEditorView[];
-  currentTab: TabEditorView;
-  handleTabChange: (view: TabEditorView) => void;
-}) {
-  useHotkeys(
-    "alt+s",
-    () => {
-      const enhancedTabs = editorTabs.filter((t) => t.type === "enhanced");
-      if (enhancedTabs.length === 0) return;
+    const commitTabChange = useCallback(
+      (tabView: TabEditorView) => {
+        if (handleTabChange) {
+          handleTabChange(tabView);
+          return;
+        }
 
-      if (currentTab.type === "enhanced") {
-        const currentIndex = enhancedTabs.findIndex(
-          (t) => t.type === "enhanced" && t.id === currentTab.id,
+        updateSessionTabState(tabRef.current, {
+          ...tabRef.current.state,
+          view: tabView,
+        });
+      },
+      [handleTabChange, updateSessionTabState],
+    );
+
+    return (
+      <NoteInputContent
+        {...props}
+        ref={ref}
+        tab={tab}
+        editorTabs={editorTabs ?? fallbackEditorTabs}
+        currentTab={currentTab ?? fallbackCurrentTab}
+        commitTabChange={commitTabChange}
+        sessionMode={props.sessionMode ?? sessionMode}
+      />
+    );
+  },
+);
+
+const NoteInputContent = forwardRef<
+  NoteInputHandle,
+  Omit<NoteInputProps, "editorTabs" | "currentTab" | "handleTabChange"> & {
+    editorTabs: TabEditorView[];
+    currentTab: TabEditorView;
+    commitTabChange: (view: TabEditorView) => void;
+    sessionMode: SessionMode;
+  }
+>(
+  (
+    {
+      tab,
+      rawMd,
+      sessionTitle,
+      onNavigateToTitle,
+      onScroll,
+      editorTabs,
+      currentTab,
+      commitTabChange,
+      hideHeader = false,
+      sessionMode,
+    },
+    ref,
+  ) => {
+    const internalEditorRef = useRef<NoteEditorRef>(null);
+    const sessionId = tab.id;
+    const deferredCurrentTab = useDeferredValue(currentTab);
+    const renderedCurrentTab = editorTabs.some((editorTab) =>
+      isSameEditorView(editorTab, deferredCurrentTab),
+    )
+      ? deferredCurrentTab
+      : currentTab;
+
+    const isMeetingInProgress =
+      sessionMode === "active" ||
+      sessionMode === "finalizing" ||
+      sessionMode === "running_batch";
+    const shouldShowTranscriptSpinner =
+      shouldShowTranscriptTabSpinner(sessionMode);
+
+    const { scrollRef, onBeforeTabChange } = useScrollPreservation(
+      renderedCurrentTab.type === "enhanced"
+        ? `enhanced-${renderedCurrentTab.id}`
+        : renderedCurrentTab.type,
+    );
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        focus: () => internalEditorRef.current?.commands.focus(),
+        focusAtStart: () => internalEditorRef.current?.commands.focusAtStart(),
+        focusAtPixelWidth: (px) =>
+          internalEditorRef.current?.commands.focusAtPixelWidth(px),
+        insertAtStartAndFocus: (content) =>
+          internalEditorRef.current?.commands.insertAtStartAndFocus(content),
+        prepareForTabChange: onBeforeTabChange,
+      }),
+      [currentTab, onBeforeTabChange],
+    );
+
+    const handleTabChange = useCallback(
+      (tabView: TabEditorView) => {
+        if (
+          isSameEditorView(tabView, currentTab) ||
+          isSameEditorView(tabView, renderedCurrentTab)
+        ) {
+          return;
+        }
+
+        onBeforeTabChange();
+        commitTabChange(tabView);
+      },
+      [commitTabChange, currentTab, onBeforeTabChange, renderedCurrentTab],
+    );
+
+    const handleAdjacentViewShortcut = useCallback(
+      (direction: "previous" | "next") => {
+        if (editorTabs.length <= 1) {
+          return;
+        }
+
+        const currentIndex = editorTabs.findIndex((editorTab) =>
+          isSameEditorView(editorTab, renderedCurrentTab),
         );
-        const nextIndex = (currentIndex + 1) % enhancedTabs.length;
-        handleTabChange(enhancedTabs[nextIndex]);
-      } else {
-        handleTabChange(enhancedTabs[0]);
-      }
-    },
-    {
-      preventDefault: true,
-      enableOnFormTags: true,
-      enableOnContentEditable: true,
-    },
-    [currentTab, editorTabs, handleTabChange],
-  );
+        if (currentIndex === -1) {
+          return;
+        }
 
-  useHotkeys(
-    "alt+m",
-    () => {
-      const rawTab = editorTabs.find((t) => t.type === "raw");
-      if (rawTab && currentTab.type !== "raw") {
-        handleTabChange(rawTab);
-      }
-    },
-    {
-      preventDefault: true,
-      enableOnFormTags: true,
-      enableOnContentEditable: true,
-    },
-    [currentTab, editorTabs, handleTabChange],
-  );
+        const nextIndex =
+          direction === "previous"
+            ? (currentIndex - 1 + editorTabs.length) % editorTabs.length
+            : (currentIndex + 1) % editorTabs.length;
+        const nextView = editorTabs[nextIndex];
+        if (nextView) {
+          handleTabChange(nextView);
+        }
+      },
+      [editorTabs, handleTabChange, renderedCurrentTab],
+    );
 
-  useHotkeys(
-    "ctrl+alt+left",
-    () => {
-      const currentIndex = editorTabs.findIndex(
-        (t) =>
-          (t.type === "enhanced" &&
-            currentTab.type === "enhanced" &&
-            t.id === currentTab.id) ||
-          (t.type === currentTab.type && t.type !== "enhanced"),
-      );
-      if (currentIndex > 0) {
-        handleTabChange(editorTabs[currentIndex - 1]);
-      }
-    },
-    {
-      preventDefault: true,
-      enableOnFormTags: true,
-      enableOnContentEditable: true,
-    },
-    [currentTab, editorTabs, handleTabChange],
-  );
+    useHotkeys(
+      "mod+alt+left",
+      () => handleAdjacentViewShortcut("previous"),
+      {
+        preventDefault: true,
+        enableOnFormTags: true,
+        enableOnContentEditable: true,
+      },
+      [handleAdjacentViewShortcut],
+    );
 
-  useHotkeys(
-    "ctrl+alt+right",
-    () => {
-      const currentIndex = editorTabs.findIndex(
-        (t) =>
-          (t.type === "enhanced" &&
-            currentTab.type === "enhanced" &&
-            t.id === currentTab.id) ||
-          (t.type === currentTab.type && t.type !== "enhanced"),
-      );
-      if (currentIndex >= 0 && currentIndex < editorTabs.length - 1) {
-        handleTabChange(editorTabs[currentIndex + 1]);
+    useHotkeys(
+      "mod+alt+right",
+      () => handleAdjacentViewShortcut("next"),
+      {
+        preventDefault: true,
+        enableOnFormTags: true,
+        enableOnContentEditable: true,
+      },
+      [handleAdjacentViewShortcut],
+    );
+
+    useEffect(() => {
+      if (renderedCurrentTab.type === "raw" && isMeetingInProgress) {
+        requestAnimationFrame(() => {
+          internalEditorRef.current?.commands.focus();
+        });
       }
-    },
-    {
-      preventDefault: true,
-      enableOnFormTags: true,
-      enableOnContentEditable: true,
-    },
-    [currentTab, editorTabs, handleTabChange],
-  );
+    }, [renderedCurrentTab, isMeetingInProgress]);
+
+    const search = useSearch();
+    const showSearchBar = search?.isVisible ?? false;
+    const isEditableTab =
+      renderedCurrentTab.type === "enhanced" ||
+      renderedCurrentTab.type === "raw";
+
+    useEffect(() => {
+      search?.close();
+    }, [currentTab]);
+
+    const handleContainerClick = () => {
+      if (!isEditableTab) {
+        return;
+      }
+
+      internalEditorRef.current?.commands.focus();
+    };
+
+    return (
+      <div className="-mx-2 flex h-full flex-col">
+        {!hideHeader && (
+          <div className="relative px-2">
+            <Header
+              sessionId={sessionId}
+              editorTabs={editorTabs}
+              currentTab={renderedCurrentTab}
+              handleTabChange={handleTabChange}
+              isTranscribing={shouldShowTranscriptSpinner}
+            />
+          </div>
+        )}
+
+        {showSearchBar && isEditableTab && (
+          <div className="px-3 pt-1">
+            <SearchBar editorRef={internalEditorRef} />
+          </div>
+        )}
+
+        <div className="relative flex-1 overflow-hidden">
+          <div
+            ref={scrollRef}
+            onClick={handleContainerClick}
+            onScroll={onScroll}
+            className={cn([
+              "h-full px-3",
+              "pt-2",
+              renderedCurrentTab.type === "transcript"
+                ? "overflow-hidden pb-0"
+                : "overflow-auto pb-6",
+            ])}
+          >
+            {renderedCurrentTab.type === "enhanced" && (
+              <Enhanced
+                ref={internalEditorRef}
+                sessionId={sessionId}
+                sessionTitle={sessionTitle}
+                enhancedNoteId={renderedCurrentTab.id}
+                onNavigateToTitle={onNavigateToTitle}
+              />
+            )}
+            {renderedCurrentTab.type === "raw" && (
+              <RawEditor
+                ref={internalEditorRef}
+                sessionId={sessionId}
+                rawMd={rawMd}
+                sessionTitle={sessionTitle}
+                onNavigateToTitle={onNavigateToTitle}
+              />
+            )}
+            {renderedCurrentTab.type === "transcript" && (
+              <Transcript sessionId={sessionId} scrollRef={scrollRef} />
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  },
+);
+
+function isSameEditorView(left: TabEditorView, right: TabEditorView): boolean {
+  if (left.type !== right.type) {
+    return false;
+  }
+
+  if (left.type === "enhanced" && right.type === "enhanced") {
+    return left.id === right.id;
+  }
+
+  return true;
 }

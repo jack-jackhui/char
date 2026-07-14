@@ -1,3 +1,5 @@
+import { type ReactNode } from "react";
+
 import { useShell } from "~/contexts/shell";
 import { LeftSidebar } from "~/sidebar";
 import {
@@ -6,7 +8,17 @@ import {
 } from "~/sidebar/use-custom-sidebar";
 import { useTabs } from "~/store/zustand/tabs";
 
-export function ClassicMainSidebar() {
+export function ClassicMainSidebar({
+  forceMount = false,
+  timelineHeader,
+  showIgnoredTimelineEvents,
+  onShowIgnoredTimelineEventsChange,
+}: {
+  forceMount?: boolean;
+  timelineHeader?: ReactNode;
+  showIgnoredTimelineEvents?: boolean;
+  onShowIgnoredTimelineEventsChange?: (showIgnored: boolean) => void;
+} = {}) {
   const { leftsidebar } = useShell();
   const currentTab = useTabs((state) => state.currentTab);
   const isOnboarding = currentTab?.type === "onboarding";
@@ -15,9 +27,15 @@ export function ClassicMainSidebar() {
 
   useCustomSidebarEffect(hasCustomSidebar, leftsidebar);
 
-  if (!leftsidebar.expanded || isOnboarding) {
+  if ((!leftsidebar.expanded && !forceMount) || isOnboarding) {
     return null;
   }
 
-  return <LeftSidebar />;
+  return (
+    <LeftSidebar
+      timelineHeader={timelineHeader}
+      showIgnoredTimelineEvents={showIgnoredTimelineEvents}
+      onShowIgnoredTimelineEventsChange={onShowIgnoredTimelineEventsChange}
+    />
+  );
 }

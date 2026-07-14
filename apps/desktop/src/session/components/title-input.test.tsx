@@ -8,12 +8,9 @@ import { TitleInput } from "./title-input";
 
 const hoisted = vi.hoisted(() => ({
   clearLiveTitle: vi.fn(),
+  setStoreTitle: vi.fn((_title?: string) => Promise.resolve()),
   setLiveTitle: vi.fn(),
-  store: {
-    addCellListener: vi.fn(() => "listener-id"),
-    delListener: vi.fn(),
-    getCell: vi.fn(() => "Untitled"),
-  },
+  storeTitle: "Untitled" as string | undefined,
 }));
 
 vi.mock("usehooks-ts", () => ({
@@ -24,12 +21,10 @@ vi.mock("~/ai/hooks", () => ({
   useTitleGenerating: () => false,
 }));
 
-vi.mock("~/store/tinybase/store/main", () => ({
-  STORE_ID: "main",
-  UI: {
-    useSetPartialRowCallback: () => vi.fn(),
-    useStore: () => hoisted.store,
-  },
+vi.mock("~/session/queries", () => ({
+  useSession: () => ({ title: hoisted.storeTitle }),
+  useUpdateSession: () => (changes: { title?: string }) =>
+    hoisted.setStoreTitle(changes.title),
 }));
 
 vi.mock("~/store/zustand/live-title", () => ({
@@ -67,7 +62,7 @@ const renderTitleInput = (
 describe("TitleInput", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    hoisted.store.getCell.mockImplementation(() => "Untitled");
+    hoisted.storeTitle = "Untitled";
   });
 
   afterEach(() => {
@@ -84,13 +79,39 @@ describe("TitleInput", () => {
     expect(hoisted.clearLiveTitle).not.toHaveBeenCalled();
   });
 
+  it("does not handle IME confirmation keys as title navigation", () => {
+    const onTransferContentToEditor = vi.fn();
+    const onFocusEditorAtStart = vi.fn();
+    renderTitleInput({
+      onFocusEditorAtStart,
+      onTransferContentToEditor,
+    });
+
+    const input = screen.getByPlaceholderText("Untitled");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "안" } });
+    fireEvent.keyDown(input, {
+      key: "Enter",
+      keyCode: 229,
+    });
+
+    expect(hoisted.setStoreTitle).not.toHaveBeenCalled();
+    expect(hoisted.clearLiveTitle).not.toHaveBeenCalled();
+    expect(onTransferContentToEditor).not.toHaveBeenCalled();
+    expect(onFocusEditorAtStart).not.toHaveBeenCalled();
+  });
+
   it("left-aligns the empty title field without a generate button", () => {
-    hoisted.store.getCell.mockReturnValueOnce("");
+    hoisted.storeTitle = "";
 
     renderTitleInput();
 
     const input = screen.getByPlaceholderText("Untitled");
     expect(input.parentElement?.className).toContain("relative");
+    expect(input.parentElement?.className).toContain("max-w-full");
+    expect(input.parentElement?.className).toContain("text-xl");
+    expect(input.parentElement?.className).toContain("font-semibold");
+    expect(input.parentElement?.classList.contains("w-full")).toBe(false);
     expect(input.className).toContain("text-left");
     expect(
       screen.queryByRole("button", { name: "Regenerate title" }),
@@ -108,13 +129,41 @@ describe("TitleInput", () => {
     );
   });
 
+  it("uses sans-serif styling for breadcrumb titles", () => {
+    renderTitleInput({ variant: "breadcrumb" });
+
+    const input = screen.getByPlaceholderText("Untitled");
+
+    expect(input.parentElement?.className).toContain("text-sm");
+    expect(input.parentElement?.className).toContain("leading-5");
+    expect(input.parentElement?.className).not.toContain("font-mono");
+    expect(input.className).toContain("text-sm");
+    expect(input.className).toContain("leading-5");
+    expect(input.className).toContain("appearance-none");
+    expect(input.className).toContain("p-0");
+    expect(input.className).toContain("truncate");
+    expect(input.className).not.toContain("font-mono");
+  });
+
+  it("keeps focused breadcrumb titles horizontally scrollable", () => {
+    renderTitleInput({ variant: "breadcrumb" });
+
+    const input = screen.getByPlaceholderText("Untitled");
+    fireEvent.focus(input);
+
+    expect(input.className).not.toContain("truncate");
+    expect(input.className).toContain("overflow-x-auto");
+    expect(input.className).toContain("whitespace-nowrap");
+  });
+
   it("uses the flexible title layout for whitespace-only titles", () => {
-    hoisted.store.getCell.mockReturnValueOnce("          ");
+    hoisted.storeTitle = "          ";
 
     renderTitleInput();
 
     const input = screen.getByPlaceholderText("Untitled");
     expect(input.className).toContain("w-full");
+    expect(input.parentElement?.style.width).toBe("calc(10ch + 2px)");
     expect(
       screen.queryByRole("button", { name: "Regenerate title" }),
     ).toBeNull();
@@ -151,6 +200,35 @@ describe("TitleInput", () => {
     expect(
       hoverTitle.style.getPropertyValue("--title-hover-scroll-distance"),
     ).toBe("-260px");
+  });
+
+  it("updates when the persisted title loads after mount", () => {
+    hoisted.storeTitle = undefined;
+
+    const { rerender } = renderTitleInput();
+
+    const input = screen.getByPlaceholderText("Untitled");
+    expect((input as HTMLInputElement).value).toBe("");
+
+    hoisted.storeTitle = "Spotify Leadership Transition";
+    rerender(
+      <TooltipProvider>
+        <TitleInput
+          tab={{
+            active: true,
+            id: "session-1",
+            pinned: false,
+            slotId: "slot-1",
+            state: { autoStart: null, view: { type: "raw" } },
+            type: "sessions",
+          }}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(
+      (screen.getByPlaceholderText("Untitled") as HTMLInputElement).value,
+    ).toBe("Spotify Leadership Transition");
   });
 
   it("updates title fades based on horizontal scroll position", () => {

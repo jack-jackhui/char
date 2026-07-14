@@ -1,3 +1,4 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import {
   Check,
   ChevronDown,
@@ -31,6 +32,7 @@ import {
 import { cn } from "@hypr/utils";
 
 import type { ListModelsResult, ModelIgnoreReason } from "./list-common";
+import { displayLlmModelId } from "./model-display";
 
 import { useModelMetadata } from "~/ai/hooks";
 
@@ -67,10 +69,7 @@ const formatIgnoreReason = (reason: ModelIgnoreReason): string => {
 };
 
 const getDisplayName = (providerId: string, model: string): string => {
-  if (providerId === "hyprnote" && model === "Auto") {
-    return "Pro (Cloud)";
-  }
-  return model;
+  return displayLlmModelId(providerId, model);
 };
 
 export function ModelCombobox({
@@ -79,7 +78,7 @@ export function ModelCombobox({
   onChange,
   listModels,
   disabled = false,
-  placeholder = "Select a model",
+  placeholder,
   suffix,
   isConfigured = false,
 }: {
@@ -92,6 +91,7 @@ export function ModelCombobox({
   suffix?: React.ReactNode;
   isConfigured?: boolean;
 }) {
+  const { t } = useLingui();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [showIgnored, setShowIgnored] = useState(false);
@@ -158,7 +158,9 @@ export function ModelCombobox({
               </span>
             ) : (
               <span className="text-muted-foreground truncate">
-                {isLoadingModels ? "Loading models..." : placeholder}
+                {isLoadingModels
+                  ? t`Loading models...`
+                  : (placeholder ?? t`Select a model`)}
               </span>
             )}
             {suffix}
@@ -180,7 +182,7 @@ export function ModelCombobox({
             className="rounded-[inherit] border-0 bg-transparent"
           >
             <CommandInput
-              placeholder="Search or create new"
+              placeholder={t`Search or create new`}
               value={query}
               onValueChange={(value: string) => setQuery(value)}
               onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -192,11 +194,17 @@ export function ModelCombobox({
             <CommandEmpty>
               <div className="text-muted-foreground px-2 py-1.5 text-sm">
                 {trimmedQuery.length > 0 ? (
-                  <p>No results found.</p>
+                  <p>
+                    <Trans>No results found.</Trans>
+                  </p>
                 ) : hasIgnoredOptions ? (
-                  <p>No models ready to use.</p>
+                  <p>
+                    <Trans>No models ready to use.</Trans>
+                  </p>
                 ) : (
-                  <p>No models available.</p>
+                  <p>
+                    <Trans>No models available.</Trans>
+                  </p>
                 )}
               </div>
             </CommandEmpty>
@@ -207,7 +215,7 @@ export function ModelCombobox({
                   <CommandItem
                     key={option}
                     tabIndex={0}
-                    value={option}
+                    value={`${option} ${getDisplayName(providerId, option)}`}
                     onSelect={() => {
                       handleSelect(option);
                     }}
@@ -233,7 +241,7 @@ export function ModelCombobox({
                     <CommandItem
                       key={`ignored-${option.id}`}
                       tabIndex={0}
-                      value={option.id}
+                      value={`${option.id} ${getDisplayName(providerId, option.id)}`}
                       onSelect={() => {
                         handleSelect(option.id);
                       }}
@@ -252,7 +260,9 @@ export function ModelCombobox({
                     >
                       <Tooltip delayDuration={10}>
                         <TooltipTrigger asChild>
-                          <span className="w-full truncate">{option.id}</span>
+                          <span className="w-full truncate">
+                            {getDisplayName(providerId, option.id)}
+                          </span>
                         </TooltipTrigger>
                         <TooltipContent side="right" className="text-xs">
                           <div className="flex flex-col gap-0.5">

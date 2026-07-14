@@ -9,17 +9,19 @@ import type { EditorView } from "~/store/zustand/tabs/schema";
 const {
   uploadAudioMock,
   uploadTranscriptMock,
-  useCurrentNoteHasContentMock,
+  currentNoteContent,
   useHasTranscriptMock,
   useListenerMock,
   useConfigValueMock,
+  windowShowMock,
 } = vi.hoisted(() => ({
   uploadAudioMock: vi.fn(),
   uploadTranscriptMock: vi.fn(),
-  useCurrentNoteHasContentMock: vi.fn(),
+  currentNoteContent: { value: "" },
   useHasTranscriptMock: vi.fn(),
   useListenerMock: vi.fn(),
   useConfigValueMock: vi.fn(),
+  windowShowMock: vi.fn(() => Promise.resolve({ status: "ok", data: null })),
 }));
 
 vi.mock("@hypr/ui/components/ui/button", () => ({
@@ -57,7 +59,6 @@ vi.mock("@hypr/ui/components/ui/dropdown-menu", () => ({
 
 vi.mock("./delete", () => ({
   DeleteNote: () => <button type="button">Delete note</button>,
-  DeleteRecording: () => <button type="button">Delete recording</button>,
 }));
 
 vi.mock("./export-modal", () => ({
@@ -72,18 +73,18 @@ vi.mock("./misc", () => ({
   ShowInFinder: () => <button type="button">Show in Finder</button>,
 }));
 
-vi.mock("~/audio-player", () => ({
-  useAudioPlayer: () => ({
-    audioExists: true,
-  }),
-}));
-
 vi.mock("~/meeting-float/host", () => ({
   openFloatingMeetingPanel: vi.fn(),
 }));
 
+vi.mock("@hypr/plugin-windows", () => ({
+  commands: {
+    windowShow: windowShowMock,
+  },
+}));
+
 vi.mock("~/session/components/shared", () => ({
-  useCurrentNoteHasContent: useCurrentNoteHasContentMock,
+  useCurrentNoteHasContent: () => currentNoteContent.value.trim().length > 0,
   useHasTranscript: useHasTranscriptMock,
 }));
 
@@ -109,17 +110,20 @@ describe("OverflowButton", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    useCurrentNoteHasContentMock.mockReturnValue(false);
+    currentNoteContent.value = "";
     useHasTranscriptMock.mockReturnValue(true);
     useConfigValueMock.mockReturnValue(false);
     useListenerMock.mockImplementation((selector) =>
       selector({
         getSessionMode: () => "inactive",
+        stop: vi.fn(),
       }),
     );
   });
 
   it("keeps upload actions available when the current note is empty", () => {
+    useHasTranscriptMock.mockReturnValue(false);
+
     render(
       <OverflowButton
         sessionId="session-1"
@@ -132,6 +136,44 @@ describe("OverflowButton", () => {
 
     expect(uploadAudioMock).toHaveBeenCalledTimes(1);
     expect(uploadTranscriptMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides upload actions when the session already has a transcript", () => {
+    render(
+      <OverflowButton
+        sessionId="session-1"
+        currentView={{ type: "enhanced", id: "note-1" } as EditorView}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Upload audio" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Upload transcript" }),
+    ).toBeNull();
+  });
+
+  it("renders one separator when no meeting actions are visible", () => {
+    const { container } = render(
+      <OverflowButton
+        sessionId="session-1"
+        currentView={{ type: "enhanced", id: "note-1" } as EditorView}
+      />,
+    );
+
+    expect(container.querySelectorAll("hr")).toHaveLength(1);
+  });
+
+  it("separates visible meeting actions from the static actions", () => {
+    useHasTranscriptMock.mockReturnValue(false);
+
+    const { container } = render(
+      <OverflowButton
+        sessionId="session-1"
+        currentView={{ type: "enhanced", id: "note-1" } as EditorView}
+      />,
+    );
+
+    expect(container.querySelectorAll("hr")).toHaveLength(2);
   });
 
   it("keeps the overflow trigger out of the header drag region", () => {
@@ -150,7 +192,29 @@ describe("OverflowButton", () => {
   });
 
   it("hides upload actions when the current note has content", () => {
-    useCurrentNoteHasContentMock.mockReturnValue(true);
+    useHasTranscriptMock.mockReturnValue(false);
+    currentNoteContent.value = "Existing content";
+
+    render(
+      <OverflowButton
+        sessionId="session-1"
+        currentView={{ type: "enhanced", id: "note-1" } as EditorView}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Upload audio" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Upload transcript" }),
+    ).toBeNull();
+  });
+
+  it("hides upload actions while a meeting is in progress", () => {
+    useHasTranscriptMock.mockReturnValue(false);
+    useListenerMock.mockImplementation((selector) =>
+      selector({
+        getSessionMode: () => "active",
+      }),
+    );
 
     render(
       <OverflowButton
@@ -184,10 +248,66 @@ describe("OverflowButton", () => {
       screen.getByRole("button", { name: "Open floating panel" }),
     );
 
-    expect(openFloatingMeetingPanel).toHaveBeenCalledWith({
-      sessionId: "session-1",
-      enabled: true,
+    expect(openFloatingMeetingPanel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: "session-1",
+        enabled: true,
+      }),
+    );
+  });
+
+  it("opens the current note in a standalone window", () => {
+    render(
+      <OverflowButton
+        sessionId="session-1"
+        currentView={{ type: "enhanced", id: "note-1" } as EditorView}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open in New Window" }));
+
+    expect(windowShowMock).toHaveBeenCalledWith({
+      type: "note",
+      value: "session-1",
     });
+  });
+
+  it("hides the standalone window action in standalone windows", () => {
+    render(
+      <OverflowButton
+        standaloneWindow
+        sessionId="session-1"
+        currentView={{ type: "enhanced", id: "note-1" } as EditorView}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "Open in New Window" }),
+    ).toBeNull();
+  });
+
+  it("hides listening actions when listening is disabled", () => {
+    useConfigValueMock.mockReturnValue(true);
+    useListenerMock.mockImplementation((selector) =>
+      selector({
+        getSessionMode: () => "active",
+      }),
+    );
+
+    render(
+      <OverflowButton
+        allowListening={false}
+        sessionId="session-1"
+        currentView={{ type: "enhanced", id: "note-1" } as EditorView}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "Resume listening" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Open floating panel" }),
+    ).toBeNull();
   });
 
   it("hides the floating panel action while finalizing", () => {
@@ -208,5 +328,19 @@ describe("OverflowButton", () => {
     expect(
       screen.queryByRole("button", { name: "Open floating panel" }),
     ).toBeNull();
+  });
+
+  it("does not show the delete recording action", () => {
+    render(
+      <OverflowButton
+        sessionId="session-1"
+        currentView={{ type: "enhanced", id: "note-1" } as EditorView}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "Delete recording" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete note" })).not.toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import chroma from "chroma-js";
 import { type CSSProperties, useMemo } from "react";
 
-import type { Segment, SegmentKey, SegmentWord } from "~/stt/live-segment";
+import type { SegmentKey, SegmentWord } from "~/stt/live-segment";
 
 export type HighlightSegment = { text: string; isMatch: boolean };
 
@@ -46,27 +46,40 @@ export function groupWordsIntoLines(words: SegmentWord[]): SentenceLine[] {
   return lines;
 }
 
-export function formatTimestamp(ms: number): string {
-  const totalSeconds = Math.floor(ms / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
+export function getActiveLineIndex(
+  words: SegmentWord[],
+  offsetMs: number,
+  currentMs: number,
+): number | null {
+  if (currentMs <= 0 || words.length === 0) return null;
 
-  if (hours > 0) {
-    return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
+  let lineIndex = 0;
+  let lineStartMs = words[0]!.start_ms;
+
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    const text = word.text.trim();
+    const closesLine =
+      text.endsWith(".") ||
+      text.endsWith("?") ||
+      text.endsWith("!") ||
+      index === words.length - 1;
+
+    if (!closesLine) {
+      continue;
+    }
+
+    const start = offsetMs + lineStartMs;
+    const end = offsetMs + word.end_ms;
+    if (currentMs >= start && currentMs <= end) {
+      return lineIndex;
+    }
+
+    lineIndex += 1;
+    lineStartMs = words[index + 1]?.start_ms ?? lineStartMs;
   }
 
-  return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
-}
-
-export function getTimestampRange(segment: Segment): string {
-  if (segment.words.length === 0) {
-    return "00:00 - 00:00";
-  }
-
-  const firstWord = segment.words[0]!;
-  const lastWord = segment.words[segment.words.length - 1]!;
-  return `${formatTimestamp(firstWord.start_ms)} - ${formatTimestamp(lastWord.end_ms)}`;
+  return null;
 }
 
 export function getSegmentColor(

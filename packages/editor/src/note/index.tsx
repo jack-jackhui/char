@@ -1,12 +1,12 @@
 import "prosemirror-view/style/prosemirror.css";
 import "prosemirror-gapcursor/style/gapcursor.css";
+import "../styles/prosemirror.css";
 
 import {
   ProseMirror,
   ProseMirrorDoc,
   reactKeys,
   useEditorEffect,
-  useEditorEventCallback,
 } from "@handlewithcare/react-prosemirror";
 import { dropCursor } from "prosemirror-dropcursor";
 import { gapCursor } from "prosemirror-gapcursor";
@@ -18,7 +18,6 @@ import {
   PluginKey,
   Selection,
   TextSelection,
-  type Transaction,
 } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import {
@@ -32,7 +31,6 @@ import {
 } from "react";
 import { useDebounceCallback } from "usehooks-ts";
 
-import "@hypr/tiptap/styles.css";
 import { cn } from "@hypr/utils";
 
 import { EditorErrorBoundary } from "../editor-error-boundary";
@@ -45,7 +43,6 @@ import {
   withNodeViewErrorBoundary,
 } from "../node-views";
 import {
-  appLinkPastePlugin,
   autolinkPlugin,
   type FileHandlerConfig,
   type PlaceholderFunction,
@@ -53,6 +50,7 @@ import {
   clearMarksOnEnterPlugin,
   clipboardPlugin,
   clipPastePlugin,
+  docChangeListenerPlugin,
   ensureImageTrailingParagraphs,
   fileHandlerPlugin,
   getSearchState,
@@ -76,7 +74,6 @@ import {
   normalizeTaskContent,
   type TaskSource,
 } from "../tasks";
-import { dispatchEditorTransaction } from "../transaction-guard";
 import {
   FormatToolbar,
   type MentionConfig,
@@ -91,6 +88,8 @@ import {
   useLinkedItemOpenBehavior,
 } from "./linked-item-open-behavior";
 import { schema } from "./schema";
+import { normalizeTitleHeadingDoc, titleHeadingPlugin } from "./title-layout";
+import { trailingEmptyLineClickPlugin } from "./trailing-empty-line-click";
 
 export type { MentionConfig, FileHandlerConfig, PlaceholderFunction };
 export { schema };
@@ -163,6 +162,7 @@ export interface NoteEditorProps {
   onViewReady?: (view: EditorView) => void;
   onViewDisposed?: (view: EditorView) => void;
   syncContentWhenFocused?: boolean;
+  enforceTitleHeading?: boolean;
 }
 
 const baseNodeViews = {
@@ -181,11 +181,46 @@ const baseNodeViews = {
   }),
 };
 
+const COMPOSITION_SYNC_GRACE_MS = 500;
+
+export type CompositionState = {
+  active: boolean;
+  endedAt: number;
+};
+
 function isSameContent(
   left: JSONContent | undefined,
   right: JSONContent | undefined,
 ) {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+export function shouldReplaceEditorContent({
+  currentContent,
+  nextContent,
+  hasFocus,
+  isComposing,
+  syncContentWhenFocused,
+}: {
+  currentContent: JSONContent;
+  nextContent: JSONContent;
+  hasFocus: boolean;
+  isComposing: boolean;
+  syncContentWhenFocused: boolean;
+}) {
+  if (isSameContent(currentContent, nextContent)) {
+    return false;
+  }
+
+  if (isComposing) {
+    return false;
+  }
+
+  if (hasFocus && !syncContentWhenFocused) {
+    return false;
+  }
+
+  return true;
 }
 
 function wrapNodeViewComponents(nodeViews?: NodeViewComponents) {
@@ -202,6 +237,44 @@ function wrapNodeViewComponents(nodeViews?: NodeViewComponents) {
       }),
     ]),
   ) as NodeViewComponents;
+}
+
+export function getEditorCompositionWaitMs(
+  view: Pick<EditorView, "composing">,
+  compositionState: CompositionState,
+) {
+  if (view.composing || compositionState.active) {
+    return COMPOSITION_SYNC_GRACE_MS;
+  }
+
+  return Math.max(
+    COMPOSITION_SYNC_GRACE_MS - (Date.now() - compositionState.endedAt),
+    0,
+  );
+}
+
+function createCompositionStatePlugin(
+  setCompositionActive: (active: boolean) => void,
+) {
+  return new Plugin({
+    key: new PluginKey("imeCompositionState"),
+    props: {
+      handleDOMEvents: {
+        compositionstart() {
+          setCompositionActive(true);
+          return false;
+        },
+        compositionupdate() {
+          setCompositionActive(true);
+          return false;
+        },
+        compositionend() {
+          setCompositionActive(false);
+          return false;
+        },
+      },
+    },
+  });
 }
 
 function createSessionMentionDropPlugin(config: SessionMentionDropConfig) {
@@ -318,139 +391,133 @@ function EditorCommandsBridge({
 }: {
   commandsRef: React.RefObject<EditorCommands>;
 }) {
-  commandsRef.current.focus = useEditorEventCallback((view) => {
-    if (!view) return;
-    view.focus();
-  });
+  useEditorEffect(
+    (view) => {
+      if (!view) {
+        commandsRef.current = noopCommands;
+        return;
+      }
 
-  commandsRef.current.focusAtStart = useEditorEventCallback((view) => {
-    if (!view) return;
-    view.dispatch(
-      view.state.tr.setSelection(Selection.atStart(view.state.doc)),
-    );
-    view.focus();
-  });
-
-  commandsRef.current.focusAtPixelWidth = useEditorEventCallback(
-    (view, pixelWidth: number) => {
-      if (!view) return;
-
-      const blockStart = Selection.atStart(view.state.doc).from;
-      const firstTextNode = view.dom.querySelector(".ProseMirror > *");
-      if (firstTextNode) {
-        const editorStyle = window.getComputedStyle(firstTextNode);
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.font = `${editorStyle.fontWeight} ${editorStyle.fontSize} ${editorStyle.fontFamily}`;
-          const firstBlock = view.state.doc.firstChild;
-          if (firstBlock && firstBlock.textContent) {
-            const text = firstBlock.textContent;
-            let charPos = 0;
-            for (let i = 0; i <= text.length; i++) {
-              const currentWidth = ctx.measureText(text.slice(0, i)).width;
-              if (currentWidth >= pixelWidth) {
-                charPos = i;
-                break;
+      commandsRef.current = {
+        focus: () => {
+          view.focus();
+        },
+        focusAtStart: () => {
+          view.dispatch(
+            view.state.tr.setSelection(Selection.atStart(view.state.doc)),
+          );
+          view.focus();
+        },
+        focusAtPixelWidth: (pixelWidth: number) => {
+          const blockStart = Selection.atStart(view.state.doc).from;
+          const firstTextNode = view.dom.querySelector(".ProseMirror > *");
+          if (firstTextNode) {
+            const editorStyle = window.getComputedStyle(firstTextNode);
+            const canvas = document.createElement("canvas");
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.font = `${editorStyle.fontWeight} ${editorStyle.fontSize} ${editorStyle.fontFamily}`;
+              const firstBlock = view.state.doc.firstChild;
+              if (firstBlock && firstBlock.textContent) {
+                const text = firstBlock.textContent;
+                let charPos = 0;
+                for (let i = 0; i <= text.length; i++) {
+                  const currentWidth = ctx.measureText(text.slice(0, i)).width;
+                  if (currentWidth >= pixelWidth) {
+                    charPos = i;
+                    break;
+                  }
+                  charPos = i;
+                }
+                const targetPos = Math.min(
+                  blockStart + charPos,
+                  view.state.doc.content.size - 1,
+                );
+                view.dispatch(
+                  view.state.tr.setSelection(
+                    TextSelection.create(view.state.doc, targetPos),
+                  ),
+                );
+                view.focus();
+                return;
               }
-              charPos = i;
             }
-            const targetPos = Math.min(
-              blockStart + charPos,
-              view.state.doc.content.size - 1,
-            );
+          }
+
+          view.dispatch(
+            view.state.tr.setSelection(Selection.atStart(view.state.doc)),
+          );
+          view.focus();
+        },
+        insertAtStartAndFocus: (content: string) => {
+          if (!content) return;
+          const pos = Selection.atStart(view.state.doc).from;
+          const tr = view.state.tr.insertText(content, pos);
+          tr.setSelection(TextSelection.create(tr.doc, pos));
+          view.dispatch(tr);
+          view.focus();
+        },
+        replaceContent: (content: JSONContent) => {
+          if (content.type !== "doc") return;
+
+          try {
+            const nextDoc = PMNode.fromJSON(schema, content);
+            if (nextDoc.eq(view.state.doc)) {
+              return;
+            }
+
             view.dispatch(
-              view.state.tr.setSelection(
-                TextSelection.create(view.state.doc, targetPos),
+              view.state.tr.replaceWith(
+                0,
+                view.state.doc.content.size,
+                nextDoc.content,
               ),
             );
-            view.focus();
-            return;
+          } catch {
+            // invalid content
           }
-        }
-      }
+        },
+        setSearch: (query: string, caseSensitive: boolean) => {
+          const q = new SearchQuery({ search: query, caseSensitive });
+          const current = getSearchState(view.state);
+          if (current && current.query.eq(q)) return;
+          view.dispatch(setSearchState(view.state.tr, q));
+        },
+        replace: (params: SearchReplaceParams) => {
+          const query = new SearchQuery({
+            search: params.query,
+            replace: params.replacement,
+            caseSensitive: params.caseSensitive,
+            wholeWord: params.wholeWord,
+          });
 
-      view.dispatch(
-        view.state.tr.setSelection(Selection.atStart(view.state.doc)),
-      );
-      view.focus();
+          view.dispatch(setSearchState(view.state.tr, query));
+
+          if (params.all) {
+            searchReplaceAll(view.state, (tr) => view.dispatch(tr));
+          } else {
+            let result = query.findNext(view.state);
+            let idx = 0;
+            while (result && idx < params.matchIndex) {
+              result = query.findNext(view.state, result.to);
+              idx++;
+            }
+            if (!result) return;
+            view.dispatch(
+              view.state.tr.setSelection(
+                TextSelection.create(view.state.doc, result.from, result.to),
+              ),
+            );
+            searchReplaceCurrent(view.state, (tr) => view.dispatch(tr));
+          }
+        },
+      };
+
+      return () => {
+        commandsRef.current = noopCommands;
+      };
     },
-  );
-
-  commandsRef.current.insertAtStartAndFocus = useEditorEventCallback(
-    (view, content: string) => {
-      if (!view || !content) return;
-      const pos = Selection.atStart(view.state.doc).from;
-      const tr = view.state.tr.insertText(content, pos);
-      tr.setSelection(TextSelection.create(tr.doc, pos));
-      view.dispatch(tr);
-      view.focus();
-    },
-  );
-
-  commandsRef.current.replaceContent = useEditorEventCallback(
-    (view, content: JSONContent) => {
-      if (!view || content.type !== "doc") return;
-
-      try {
-        const nextDoc = PMNode.fromJSON(schema, content);
-        if (nextDoc.eq(view.state.doc)) {
-          return;
-        }
-
-        view.dispatch(
-          view.state.tr.replaceWith(
-            0,
-            view.state.doc.content.size,
-            nextDoc.content,
-          ),
-        );
-      } catch {
-        // invalid content
-      }
-    },
-  );
-
-  commandsRef.current.setSearch = useEditorEventCallback(
-    (view, query: string, caseSensitive: boolean) => {
-      if (!view) return;
-      const q = new SearchQuery({ search: query, caseSensitive });
-      const current = getSearchState(view.state);
-      if (current && current.query.eq(q)) return;
-      view.dispatch(setSearchState(view.state.tr, q));
-    },
-  );
-
-  commandsRef.current.replace = useEditorEventCallback(
-    (view, params: SearchReplaceParams) => {
-      if (!view) return;
-      const query = new SearchQuery({
-        search: params.query,
-        replace: params.replacement,
-        caseSensitive: params.caseSensitive,
-        wholeWord: params.wholeWord,
-      });
-
-      view.dispatch(setSearchState(view.state.tr, query));
-
-      if (params.all) {
-        searchReplaceAll(view.state, (tr) => view.dispatch(tr));
-      } else {
-        let result = query.findNext(view.state);
-        let idx = 0;
-        while (result && idx < params.matchIndex) {
-          result = query.findNext(view.state, result.to);
-          idx++;
-        }
-        if (!result) return;
-        view.dispatch(
-          view.state.tr.setSelection(
-            TextSelection.create(view.state.doc, result.from, result.to),
-          ),
-        );
-        searchReplaceCurrent(view.state, (tr) => view.dispatch(tr));
-      }
-    },
+    [commandsRef],
   );
 
   return null;
@@ -475,6 +542,7 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
       onViewReady: onViewReadyProp,
       onViewDisposed,
       syncContentWhenFocused = false,
+      enforceTitleHeading = true,
     } = props;
 
     const taskStorage = useTaskStorageOptional();
@@ -507,6 +575,10 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
     );
     const viewRef = useRef<EditorView | null>(null);
     const commandsRef = useRef<EditorCommands>(noopCommands);
+    const compositionStateRef = useRef<CompositionState>({
+      active: false,
+      endedAt: 0,
+    });
 
     useImperativeHandle(
       ref,
@@ -540,21 +612,40 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
       [taskSource, taskStorage],
     );
 
-    const onUpdate = useDebounceCallback((content: JSONContent) => {
-      syncTasks(content);
-      if (!handleChange) {
-        return;
-      }
+    const flushChange = useCallback(
+      (doc: PMNode) => {
+        const content = doc.toJSON() as JSONContent;
+        syncTasks(content);
+        if (!handleChange) {
+          return;
+        }
 
-      handleChange(content);
-    }, 500);
+        handleChange(content);
+      },
+      [handleChange, syncTasks],
+    );
+
+    const onUpdate = useDebounceCallback(flushChange, 500);
+    const onUpdateRef = useRef(onUpdate);
+    onUpdateRef.current = onUpdate;
+
+    const setCompositionActive = useCallback((active: boolean) => {
+      compositionStateRef.current = {
+        active,
+        endedAt: active ? 0 : Date.now(),
+      };
+    }, []);
 
     const plugins = useMemo(
       () => [
         reactKeys(),
+        createCompositionStatePlugin(setCompositionActive),
+        docChangeListenerPlugin((doc) => onUpdateRef.current(doc)),
         buildInputRules(),
+        ...(enforceTitleHeading ? [titleHeadingPlugin()] : []),
         taskIdentityPlugin(),
         buildKeymap(onNavigateToTitle),
+        trailingEmptyLineClickPlugin(),
         history(),
         dropCursor(),
         gapCursor(),
@@ -565,7 +656,6 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
         placeholderPlugin(placeholderComponent),
         clearMarksOnEnterPlugin(),
         clipPastePlugin(),
-        appLinkPastePlugin(),
         autolinkPlugin(),
         linkBoundaryGuardPlugin(),
         ...(onLinkOpen ? [linkOpenPlugin(onLinkOpen)] : []),
@@ -582,6 +672,8 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
         sessionMentionDropConfig,
         onNavigateToTitle,
         onLinkOpen,
+        enforceTitleHeading,
+        setCompositionActive,
       ],
     );
     const nodeViews = useMemo(
@@ -596,54 +688,109 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
           reconciledInitialContent && reconciledInitialContent.type === "doc"
             ? PMNode.fromJSON(schema, reconciledInitialContent)
             : schema.node("doc", null, [schema.node("paragraph")]);
+        if (enforceTitleHeading) {
+          doc = normalizeTitleHeadingDoc(doc);
+        }
       } catch {
-        doc = schema.node("doc", null, [schema.node("paragraph")]);
+        doc = schema.node("doc", null, [
+          enforceTitleHeading
+            ? schema.node("heading", { level: 1 })
+            : schema.node("paragraph"),
+        ]);
       }
       return EditorState.create({ doc, plugins });
-    }, [reconciledInitialContent, plugins]);
+    }, [reconciledInitialContent, plugins, enforceTitleHeading]);
 
     useEffect(() => {
-      const view = viewRef.current;
-      if (!view) return;
-      if (previousContentRef.current === reconciledInitialContent) return;
+      let retryTimeout: ReturnType<typeof setTimeout> | undefined;
 
-      if (
-        !reconciledInitialContent ||
-        reconciledInitialContent.type !== "doc"
-      ) {
-        return;
-      }
+      const syncContent = () => {
+        const view = viewRef.current;
+        if (!view) return;
+        if (previousContentRef.current === reconciledInitialContent) return;
 
-      const currentContent = view.state.doc.toJSON() as JSONContent;
-      if (isSameContent(currentContent, reconciledInitialContent)) {
-        previousContentRef.current = reconciledInitialContent;
-        return;
-      }
+        if (
+          !reconciledInitialContent ||
+          reconciledInitialContent.type !== "doc"
+        ) {
+          return;
+        }
 
-      if (view.hasFocus() && !syncContentWhenFocused) {
-        previousContentRef.current = reconciledInitialContent;
-        return;
-      }
+        const currentContent = view.state.doc.toJSON() as JSONContent;
+        if (isSameContent(currentContent, reconciledInitialContent)) {
+          previousContentRef.current = reconciledInitialContent;
+          return;
+        }
 
-      try {
-        const doc = PMNode.fromJSON(schema, reconciledInitialContent);
-        const state = EditorState.create({
-          doc,
-          plugins: view.state.plugins,
-        });
-        view.updateState(state);
-        previousContentRef.current = reconciledInitialContent;
-      } catch {
-        // invalid content
-      }
-    }, [reconciledInitialContent, syncContentWhenFocused]);
+        const compositionWaitMs = getEditorCompositionWaitMs(
+          view,
+          compositionStateRef.current,
+        );
+        if (compositionWaitMs > 0) {
+          retryTimeout = setTimeout(syncContent, compositionWaitMs);
+          return;
+        }
+
+        if (
+          !shouldReplaceEditorContent({
+            currentContent,
+            nextContent: reconciledInitialContent,
+            hasFocus: view.hasFocus(),
+            isComposing: false,
+            syncContentWhenFocused,
+          })
+        ) {
+          return;
+        }
+
+        try {
+          let doc = PMNode.fromJSON(schema, reconciledInitialContent);
+          if (enforceTitleHeading) {
+            doc = normalizeTitleHeadingDoc(doc);
+          }
+          const state = EditorState.create({
+            doc,
+            plugins: view.state.plugins,
+          });
+          onUpdate.cancel();
+          view.updateState(state);
+          previousContentRef.current = reconciledInitialContent;
+        } catch {
+          // invalid content
+        }
+      };
+
+      syncContent();
+
+      return () => {
+        if (retryTimeout) {
+          clearTimeout(retryTimeout);
+        }
+      };
+    }, [
+      reconciledInitialContent,
+      syncContentWhenFocused,
+      enforceTitleHeading,
+      onUpdate,
+    ]);
 
     const onViewReady = useCallback(
       (view: EditorView) => {
-        onUpdate(view.state.doc.toJSON() as JSONContent);
         onViewReadyProp?.(view);
+        syncTasks(view.state.doc.toJSON() as JSONContent);
       },
-      [onUpdate, onViewReadyProp],
+      [onViewReadyProp, syncTasks],
+    );
+
+    const handleViewDisposed = useCallback(
+      (view: EditorView) => {
+        compositionStateRef.current = {
+          active: false,
+          endedAt: 0,
+        };
+        onViewDisposed?.(view);
+      },
+      [onViewDisposed],
     );
 
     return (
@@ -657,31 +804,24 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
             <ProseMirror
               defaultState={defaultState}
               nodeViewComponents={nodeViews}
-              dispatchTransaction={function (
-                this: EditorView,
-                tr: Transaction,
-              ) {
-                dispatchEditorTransaction({
-                  view: this,
-                  transaction: tr,
-                  onDocChanged: () =>
-                    onUpdate(this.state.doc.toJSON() as JSONContent),
-                });
-              }}
               attributes={{
                 spellCheck: "false",
                 autoComplete: "off",
                 autoCorrect: "off",
                 autoCapitalize: "off",
                 role: "textbox",
-                class: cn(["tiptap", className]),
+                class: cn([
+                  "prosemirror-editor",
+                  enforceTitleHeading && "note-title-editor",
+                  className,
+                ]),
               }}
             >
               <ProseMirrorDoc />
               <ViewCapture
                 viewRef={viewRef}
                 onViewReady={onViewReady}
-                onViewDisposed={onViewDisposed}
+                onViewDisposed={handleViewDisposed}
               />
               <EditorCommandsBridge commandsRef={commandsRef} />
               {showFormatToolbar && <FormatToolbar />}

@@ -1,5 +1,7 @@
 use crate::AppExt;
 
+const STAGING_BUNDLE_ID: &str = "com.hyprnote.staging";
+
 #[tauri::command]
 #[specta::specta]
 pub async fn get_onboarding_needed<R: tauri::Runtime>(
@@ -40,10 +42,22 @@ pub async fn get_env<R: tauri::Runtime>(_app: tauri::AppHandle<R>, key: String) 
     std::env::var(&key).unwrap_or_default()
 }
 
+fn should_show_devtool(identifier: &str) -> bool {
+    cfg!(any(debug_assertions, feature = "dev", feature = "devtools"))
+        || identifier == STAGING_BUNDLE_ID
+}
+
 #[tauri::command]
 #[specta::specta]
-pub fn show_devtool() -> bool {
-    cfg!(any(debug_assertions, feature = "dev", feature = "devtools"))
+pub fn show_devtool<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> bool {
+    should_show_devtool(&app.config().identifier)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn complete_app_exit<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    crate::mark_exit_flush_complete();
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -52,15 +66,6 @@ pub async fn get_tinybase_values<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<Option<String>, String> {
     app.get_tinybase_values()
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn set_tinybase_values<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    v: String,
-) -> Result<(), String> {
-    app.set_tinybase_values(v)
 }
 
 #[tauri::command]
@@ -95,4 +100,14 @@ pub async fn set_recently_opened_sessions<R: tauri::Runtime>(
     v: String,
 ) -> Result<(), String> {
     app.set_recently_opened_sessions(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_devtools_for_staging_bundle() {
+        assert!(should_show_devtool(STAGING_BUNDLE_ID));
+    }
 }

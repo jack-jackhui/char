@@ -1,4 +1,5 @@
 import { Icon } from "@iconify-icon/react";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { type AnyFieldApi, useForm } from "@tanstack/react-form";
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
@@ -16,6 +17,11 @@ import {
   InputGroup,
   InputGroupInput,
 } from "@hypr/ui/components/ui/input-group";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@hypr/ui/components/ui/tooltip";
 import { cn } from "@hypr/utils";
 
 import {
@@ -26,7 +32,11 @@ import {
 } from "./eligibility";
 
 import { useBillingAccess } from "~/auth/billing";
-import * as settings from "~/store/tinybase/store/settings";
+import {
+  useAiProvider,
+  useAiProviders,
+  useSetAiProvider,
+} from "~/settings/providers";
 
 export * from "./hypr-cloud-button";
 export * from "./model-combobox";
@@ -109,15 +119,7 @@ function useIsProviderConfigured(
   providers: readonly ProviderConfig[],
 ) {
   const billing = useBillingAccess();
-  const query =
-    providerType === "stt"
-      ? settings.QUERIES.sttProviders
-      : settings.QUERIES.llmProviders;
-
-  const configuredProviders = settings.UI.useResultTable(
-    query,
-    settings.STORE_ID,
-  );
+  const configuredProviders = useAiProviders(providerType);
   const providerDef = providers.find((p) => p.id === providerId);
   const config = configuredProviders[providerRowId(providerType, providerId)];
 
@@ -148,6 +150,7 @@ export function NonHyprProviderCard({
   providers: readonly ProviderConfig[];
   providerContext?: ReactNode;
 }) {
+  const { t } = useLingui();
   const billing = useBillingAccess();
   const [provider, setProvider] = useProvider(providerType, config.id);
   const locked =
@@ -211,11 +214,7 @@ export function NonHyprProviderCard({
         <div className="flex items-center gap-2">
           <ProviderIconSlot>{config.icon}</ProviderIconSlot>
           <span>{config.displayName}</span>
-          {config.badge && (
-            <span className="border-border text-muted-foreground rounded-full border px-2 text-xs font-light">
-              {config.badge}
-            </span>
-          )}
+          {config.badge && <ProviderBadge badge={config.badge} />}
         </div>
       </AccordionTrigger>
       <AccordionContent
@@ -235,7 +234,7 @@ export function NonHyprProviderCard({
         >
           {showBaseUrl && (
             <form.Field name="base_url">
-              {(field) => <FormField field={field} label="Base URL" />}
+              {(field) => <FormField field={field} label={t`Base URL`} />}
             </form.Field>
           )}
           {showApiKey && (
@@ -243,8 +242,8 @@ export function NonHyprProviderCard({
               {(field) => (
                 <FormField
                   field={field}
-                  label="API Key"
-                  placeholder="Enter your API key"
+                  label={t`API Key`}
+                  placeholder={t`Enter your API key`}
                   type="password"
                 />
               )}
@@ -290,12 +289,12 @@ export function NonHyprProviderCard({
           {((!showBaseUrl && config.baseUrl) || !showApiKey) && (
             <details className="flex flex-col gap-4 pt-2">
               <summary className="text-muted-foreground hover:text-foreground cursor-pointer text-xs hover:underline">
-                Advanced
+                <Trans>Advanced</Trans>
               </summary>
               <div className="mt-4 flex flex-col gap-4">
                 {!showBaseUrl && config.baseUrl && (
                   <form.Field name="base_url">
-                    {(field) => <FormField field={field} label="Base URL" />}
+                    {(field) => <FormField field={field} label={t`Base URL`} />}
                   </form.Field>
                 )}
                 {!showApiKey && (
@@ -303,8 +302,8 @@ export function NonHyprProviderCard({
                     {(field) => (
                       <FormField
                         field={field}
-                        label="API Key"
-                        placeholder="Enter your API key (optional)"
+                        label={t`API Key`}
+                        placeholder={t`Enter your API key (optional)`}
                         type="password"
                       />
                     )}
@@ -316,6 +315,37 @@ export function NonHyprProviderCard({
         </form>
       </AccordionContent>
     </AccordionItem>
+  );
+}
+
+function ProviderBadge({ badge }: { badge: string }) {
+  const isBatchOnly = badge === "Batch only";
+  const badgeNode = (
+    <span
+      className={cn([
+        "text-muted-foreground normal-case",
+        isBatchOnly
+          ? "bg-background/40 cursor-help rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+          : "border-border rounded-full border px-2 text-xs font-light",
+      ])}
+    >
+      {badge}
+    </span>
+  );
+
+  if (!isBatchOnly) {
+    return badgeNode;
+  }
+
+  return (
+    <Tooltip delayDuration={100}>
+      <TooltipTrigger asChild>{badgeNode}</TooltipTrigger>
+      <TooltipContent side="top" className="max-w-64 text-xs">
+        <Trans>
+          Runs after the recording finishes, not during the meeting.
+        </Trans>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -379,19 +409,10 @@ export function StyledStreamdown({
 }
 
 function useProvider(providerType: ProviderType, id: string) {
-  const rowId = providerRowId(providerType, id);
-  const providerRow = settings.UI.useRow(
-    "ai_providers",
-    rowId,
-    settings.STORE_ID,
-  );
-  const setProvider = settings.UI.useSetPartialRowCallback(
-    "ai_providers",
-    rowId,
-    (row: Partial<AIProvider>) => row,
-    [rowId],
-    settings.STORE_ID,
-  ) as (row: Partial<AIProvider>) => void;
+  const providerRow = useAiProvider(providerType, id);
+  const setProvider = useSetAiProvider(providerType, id) as (
+    row: Partial<AIProvider>,
+  ) => void;
 
   const { data } = aiProviderSchema.safeParse(providerRow);
   return [data, setProvider] as const;

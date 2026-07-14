@@ -1,3 +1,4 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -6,21 +7,17 @@ import {
 } from "lucide-react";
 import {
   type ReactNode,
+  memo,
   type RefCallback,
+  type WheelEvent as ReactWheelEvent,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import {
-  useManager,
-  useRunningTaskRunIds,
-  useScheduledTaskRunIds,
-} from "tinytick/ui-react";
 
 import { Button } from "@hypr/ui/components/ui/button";
-import { Spinner } from "@hypr/ui/components/ui/spinner";
 import { cn } from "@hypr/utils";
 
 import { useAnchor, useAutoScrollToAnchor } from "./anchor";
@@ -30,6 +27,10 @@ import {
   useCurrentTimeMs,
   useSmartCurrentTime,
 } from "./realtime";
+import {
+  useUpcomingMeetingStatus,
+  useUpcomingMeetingLabelFormatter,
+} from "./upcoming-meeting";
 import {
   buildTimelineBuckets,
   calculateTodayIndicatorPlacement,
@@ -43,64 +44,72 @@ import {
   type TimelineSessionsTable,
 } from "./utils";
 
-import { CALENDAR_SYNC_TASK_ID } from "~/services/calendar";
+import { useIgnoredEvents } from "~/calendar/ignored-events";
+import { useTimelineTables } from "~/calendar/queries";
+import { useDeleteSession } from "~/session/hooks/useDeleteSession";
 import { useConfigValue } from "~/shared/config";
+import { scrollElementByWheel } from "~/shared/dom/scroll-wheel";
+import { useMountEffect } from "~/shared/hooks/useMountEffect";
 import { useNativeContextMenu } from "~/shared/hooks/useNativeContextMenu";
-import { useIgnoredEvents } from "~/store/tinybase/hooks";
-import {
-  captureSessionData,
-  deleteSessionCascade,
-  finalizeSessionDeletion,
-} from "~/store/tinybase/store/deleteSession";
-import * as main from "~/store/tinybase/store/main";
 import { useTabs } from "~/store/zustand/tabs";
 import { useTimelineSelection } from "~/store/zustand/timeline-selection";
-import { useUndoDelete } from "~/store/zustand/undo-delete";
 import { useListener } from "~/stt/contexts";
 
-const DUE_CALENDAR_SYNC_VISIBLE_WINDOW_MS = 1000;
-const CALENDAR_SYNC_STATUS_TICK_MS = 500;
-const UPCOMING_MEETING_VISIBLE_WINDOW_MS = 5 * 60 * 1000;
-type SidebarCalendarSyncStatus = "idle" | "scheduled" | "syncing";
-
-export function TimelineView({
+export const TimelineView = memo(function TimelineView({
   showOpenCalendarButton = true,
+  showIgnoredEvents,
+  onShowIgnoredEventsChange,
+  topChipsOverlapHeader = false,
   topChromeInset = false,
 }: {
   showOpenCalendarButton?: boolean;
+  showIgnoredEvents?: boolean;
+  onShowIgnoredEventsChange?: (showIgnored: boolean) => void;
+  topChipsOverlapHeader?: boolean;
   topChromeInset?: boolean;
 } = {}) {
+  const { t } = useLingui();
   const timezone = useConfigValue("timezone") || undefined;
   const { timelineEventsTable, timelineSessionsTable } = useTimelineTables();
-  const [showIgnored, setShowIgnored] = useState(false);
+  const [uncontrolledShowIgnored, setUncontrolledShowIgnored] = useState(false);
+  const showIgnored = showIgnoredEvents ?? uncontrolledShowIgnored;
   const [isScrolledToTop, setIsScrolledToTop] = useState(true);
   const [isScrolledToBottom, setIsScrolledToBottom] = useState(true);
 
   const { isIgnored } = useIgnoredEvents();
-  const { buckets, hasMoreFutureItems, hasVisibleCalendarEvents } =
-    useTimelineData({
-      isEventIgnored: isIgnored,
-      showIgnored,
-      timelineEventsTable,
-      timelineSessionsTable,
-      timezone,
-    });
+  const { buckets, hasMoreFutureItems } = useTimelineData({
+    isEventIgnored: isIgnored,
+    showIgnored,
+    timelineEventsTable,
+    timelineSessionsTable,
+    timezone,
+  });
   const openNew = useTabs((state) => state.openNew);
-  const calendarSyncStatus = useCalendarSyncStatus();
-  const showCalendarSyncStatus =
-    calendarSyncStatus !== "idle" && !hasVisibleCalendarEvents;
 
   const showOpenCalendarChip =
     showOpenCalendarButton && isScrolledToTop && hasMoreFutureItems;
+  const reserveOpenCalendarChipSpace =
+    showOpenCalendarButton && hasMoreFutureItems;
 
   const hasToday = useMemo(
     () => buckets.some((bucket) => bucket.label === "Today"),
     [buckets],
   );
-  const currentTimeMs = useCurrentTimeMs(1000);
-  const upcomingMeetingStatus = useMemo(
-    () => getUpcomingMeetingStatus(buckets, currentTimeMs),
-    [buckets, currentTimeMs],
+  const indicatorTimeMs = useCurrentTimeMs();
+  const formatUpcomingMeetingLabel = useUpcomingMeetingLabelFormatter();
+  const upcomingMeetingStatus = useUpcomingMeetingStatus(
+    buckets,
+    formatUpcomingMeetingLabel,
+    t`Now`,
+  );
+  const [isUpcomingMeetingVisible, setIsUpcomingMeetingVisible] =
+    useState(false);
+  const upcomingMeetingNodeRef = useRef<HTMLDivElement | null>(null);
+  const setUpcomingMeetingNodeRef = useCallback<RefCallback<HTMLDivElement>>(
+    (node) => {
+      upcomingMeetingNodeRef.current = node;
+    },
+    [],
   );
   const activeSessionId = useListener((state) =>
     state.live.status === "active" || state.live.status === "finalizing"
@@ -124,13 +133,11 @@ export function TimelineView({
     return currentTab?.type === "sessions" ? currentTab.id : undefined;
   }, [currentTab]);
 
-  const store = main.UI.useStore(main.STORE_ID);
-
   const selectedIds = useTimelineSelection((s) => s.selectedIds);
+  const anchorId = useTimelineSelection((s) => s.anchorId);
+  const selectAll = useTimelineSelection((s) => s.selectAll);
   const clearSelection = useTimelineSelection((s) => s.clear);
-  const indexes = main.UI.useIndexes(main.STORE_ID);
-  const invalidateResource = useTabs((state) => state.invalidateResource);
-  const addDeletion = useUndoDelete((state) => state.addDeletion);
+  const deleteSession = useDeleteSession();
 
   const flatItemKeys = useMemo(() => {
     const keys: string[] = [];
@@ -141,6 +148,27 @@ export function TimelineView({
     }
     return keys;
   }, [buckets]);
+  const flatItemKeysRef = useRef(flatItemKeys);
+  flatItemKeysRef.current = flatItemKeys;
+  const getFlatItemKeys = useCallback(() => flatItemKeysRef.current, []);
+  const flatSessionItemKeys = useMemo(
+    () => flatItemKeys.filter(isSessionItemKey),
+    [flatItemKeys],
+  );
+  const selectAllShortcutStateRef = useRef({
+    anchorId,
+    flatSessionItemKeys,
+    selectedIds,
+    selectedSessionId,
+    selectAll,
+  });
+  selectAllShortcutStateRef.current = {
+    anchorId,
+    flatSessionItemKeys,
+    selectedIds,
+    selectedSessionId,
+    selectAll,
+  };
 
   const {
     containerRef,
@@ -150,25 +178,27 @@ export function TimelineView({
     registerAnchor: setCurrentTimeIndicatorRef,
     anchorNode: todayAnchorNode,
   } = useAnchor();
-  const showTopNowChip = !isTodayVisible && isScrolledPastToday;
-  const reservedTopChromeChipCount = [
-    showOpenCalendarChip,
-    topChromeInset && showCalendarSyncStatus,
-  ].filter(Boolean).length;
+  const showUpcomingMeetingChip =
+    Boolean(upcomingMeetingStatus) && !isUpcomingMeetingVisible;
+  const showTopNowChip =
+    !showUpcomingMeetingChip && !isTodayVisible && isScrolledPastToday;
   const topSpacerClassName = topChromeInset
-    ? reservedTopChromeChipCount > 1
-      ? "h-28"
-      : reservedTopChromeChipCount === 1
-        ? "h-20"
-        : "h-12"
-    : "h-10";
+    ? reserveOpenCalendarChipSpace
+      ? "h-14"
+      : "h-12"
+    : topChipsOverlapHeader
+      ? "h-9"
+      : "h-8";
   const bucketHeaderTopClassName = topChromeInset
-    ? reservedTopChromeChipCount > 1
-      ? "top-28"
-      : reservedTopChromeChipCount === 1
-        ? "top-20"
-        : "top-12"
+    ? showOpenCalendarChip
+      ? "top-14"
+      : "top-12"
     : "top-0";
+  const topChipStackTopClassName = topChromeInset
+    ? "top-4"
+    : topChipsOverlapHeader
+      ? "top-1"
+      : "top-2";
   const selectedSessionScrollFrameRef = useRef<number | null>(null);
   const scrollSelectedSessionIntoView = useCallback<
     RefCallback<HTMLDivElement>
@@ -190,6 +220,14 @@ export function TimelineView({
     },
     [containerRef, currentTab],
   );
+  const scrollToUpcomingMeeting = useCallback(() => {
+    const node = upcomingMeetingNodeRef.current;
+    if (!node) {
+      return;
+    }
+
+    scrollTimelineItemIntoView(containerRef.current, node);
+  }, [containerRef]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -207,6 +245,9 @@ export function TimelineView({
 
       setIsScrolledToTop(scrolledToTop);
       setIsScrolledToBottom(maxScrollTop - nextScrollTop <= 12);
+      setIsUpcomingMeetingVisible(
+        isTimelineItemVisible(container, upcomingMeetingNodeRef.current),
+      );
     };
 
     updateScrollPosition();
@@ -217,14 +258,12 @@ export function TimelineView({
     return () => {
       container.removeEventListener("scroll", updateScrollPosition);
     };
-  }, [containerRef, buckets.length, flatItemKeys.length]);
-
-  const scrollFadeMask = useMemo(() => {
-    const topFadeEnd = isScrolledToTop ? "0px" : "28px";
-    const bottomFadeStart = isScrolledToBottom ? "100%" : "calc(100% - 28px)";
-
-    return `linear-gradient(to bottom, transparent 0, #000 ${topFadeEnd}, #000 ${bottomFadeStart}, transparent 100%)`;
-  }, [isScrolledToTop, isScrolledToBottom]);
+  }, [
+    containerRef,
+    buckets.length,
+    flatItemKeys.length,
+    upcomingMeetingStatus?.itemKey,
+  ]);
 
   const todayBucketLength = useMemo(() => {
     const b = buckets.find((bucket) => bucket.label === "Today");
@@ -239,26 +278,70 @@ export function TimelineView({
     deps: [todayBucketLength],
   });
 
+  useMountEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        !isSelectAllShortcut(event) ||
+        isTextEditingShortcutTarget(event.target) ||
+        isTextEditingShortcutTarget(document.activeElement)
+      ) {
+        return;
+      }
+
+      const {
+        anchorId,
+        flatSessionItemKeys,
+        selectedIds,
+        selectedSessionId,
+        selectAll,
+      } = selectAllShortcutStateRef.current;
+
+      if (
+        !selectedSessionId ||
+        flatSessionItemKeys.length === 0 ||
+        !hasSidebarNoteSelectionContext({
+          anchorId,
+          selectedIds,
+          selectedSessionId,
+        })
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      selectAll(flatSessionItemKeys);
+    };
+
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, { capture: true });
+    };
+  });
+
   const indicatorIndex = useMemo(() => {
     if (hasToday) {
       return -1;
     }
     return getFallbackIndicatorIndex(buckets, Date.now());
-  }, [buckets, hasToday, currentTimeMs]);
+  }, [buckets, hasToday, indicatorTimeMs]);
 
   const toggleShowIgnored = useCallback(() => {
-    setShowIgnored((prev) => !prev);
-  }, []);
+    const nextShowIgnored = !showIgnored;
+
+    if (onShowIgnoredEventsChange) {
+      onShowIgnoredEventsChange(nextShowIgnored);
+      return;
+    }
+
+    setUncontrolledShowIgnored(nextShowIgnored);
+  }, [onShowIgnoredEventsChange, showIgnored]);
 
   const handleOpenCalendar = useCallback(() => {
     openNew({ type: "calendar" });
   }, [openNew]);
 
   const handleDeleteSelected = useCallback(() => {
-    if (!store || !indexes) {
-      return;
-    }
-
     const sessionIds = selectedIds
       .filter((key) => key.startsWith("session-"))
       .map((key) => key.replace("session-", ""));
@@ -266,33 +349,11 @@ export function TimelineView({
     const batchId = sessionIds.length > 1 ? crypto.randomUUID() : undefined;
 
     for (const sessionId of sessionIds) {
-      const capturedData = captureSessionData(store, indexes, sessionId);
-
-      invalidateResource("sessions", sessionId);
-      void deleteSessionCascade(store, indexes, sessionId, {
-        deferFilesystemDelete: true,
-      });
-
-      if (capturedData) {
-        addDeletion(
-          capturedData,
-          () => {
-            void finalizeSessionDeletion(sessionId);
-          },
-          batchId,
-        );
-      }
+      deleteSession(sessionId, undefined, batchId);
     }
 
     clearSelection();
-  }, [
-    store,
-    indexes,
-    selectedIds,
-    invalidateResource,
-    addDeletion,
-    clearSelection,
-  ]);
+  }, [selectedIds, deleteSession, clearSelection]);
 
   const sessionCount = useMemo(
     () => selectedIds.filter((key) => key.startsWith("session-")).length,
@@ -305,7 +366,7 @@ export function TimelineView({
         ? [
             {
               id: "delete-selected",
-              text: `Delete Selected (${sessionCount})`,
+              text: t`Delete Selected (${sessionCount})`,
               action: handleDeleteSelected,
               disabled: sessionCount === 0,
             },
@@ -313,7 +374,9 @@ export function TimelineView({
         : [
             {
               id: "toggle-ignored",
-              text: showIgnored ? "Hide Deleted Events" : "Show Deleted Events",
+              text: showIgnored
+                ? t`Hide Deleted Events`
+                : t`Show Deleted Events`,
               action: toggleShowIgnored,
             },
           ],
@@ -323,13 +386,35 @@ export function TimelineView({
       handleDeleteSelected,
       showIgnored,
       toggleShowIgnored,
+      t,
     ],
   );
 
   const showContextMenu = useNativeContextMenu(contextMenuItems);
+  const handleWheelCapture = useCallback(
+    (event: ReactWheelEvent<HTMLDivElement>) => {
+      const container = containerRef.current;
+      const target = event.target;
+
+      if (
+        !container ||
+        event.defaultPrevented ||
+        (target instanceof Node && container.contains(target))
+      ) {
+        return;
+      }
+
+      scrollElementByWheel(container, event);
+    },
+    [containerRef],
+  );
 
   return (
-    <div className="relative h-full">
+    <div
+      data-sidebar-timeline-root
+      className="relative h-full"
+      onWheelCapture={handleWheelCapture}
+    >
       <div
         ref={containerRef}
         data-sidebar-timeline-scroll
@@ -338,10 +423,6 @@ export function TimelineView({
           "scrollbar-hide flex h-full flex-col overflow-y-auto",
           "rounded-xl",
         ])}
-        style={{
-          WebkitMaskImage: scrollFadeMask,
-          maskImage: scrollFadeMask,
-        }}
       >
         {(topChromeInset || hasMoreFutureItems) && (
           <div
@@ -380,7 +461,7 @@ export function TimelineView({
                 className={cn([
                   "sticky z-20",
                   bucketHeaderTopClassName,
-                  "bg-background/95 py-1 pr-1 pl-3 backdrop-blur",
+                  "bg-background pt-0 pr-1 pb-1 pl-3",
                 ])}
               >
                 <div className="text-foreground text-base font-bold">
@@ -397,7 +478,11 @@ export function TimelineView({
                   suppressCurrentTimeIndicator={hasActiveVisibleSession}
                   timezone={timezone}
                   selectedIds={selectedIds}
-                  flatItemKeys={flatItemKeys}
+                  getFlatItemKeys={getFlatItemKeys}
+                  upcomingItemKey={upcomingMeetingStatus?.itemKey}
+                  upcomingItemLabel={upcomingMeetingStatus?.label}
+                  upcomingItemProgress={upcomingMeetingStatus?.progress}
+                  upcomingItemNodeRef={setUpcomingMeetingNodeRef}
                 />
               ) : (
                 bucket.items.map((item) => {
@@ -412,9 +497,25 @@ export function TimelineView({
                       selected={selected}
                       timezone={timezone}
                       multiSelected={selectedIds.includes(itemKey)}
-                      flatItemKeys={flatItemKeys}
+                      getFlatItemKeys={getFlatItemKeys}
                       selectedNodeRef={
                         selected ? scrollSelectedSessionIntoView : undefined
+                      }
+                      itemNodeRef={
+                        itemKey === upcomingMeetingStatus?.itemKey
+                          ? setUpcomingMeetingNodeRef
+                          : undefined
+                      }
+                      isUpcoming={itemKey === upcomingMeetingStatus?.itemKey}
+                      upcomingLabel={
+                        itemKey === upcomingMeetingStatus?.itemKey
+                          ? upcomingMeetingStatus.label
+                          : undefined
+                      }
+                      upcomingProgress={
+                        itemKey === upcomingMeetingStatus?.itemKey
+                          ? upcomingMeetingStatus.progress
+                          : undefined
                       }
                     />
                   );
@@ -435,46 +536,43 @@ export function TimelineView({
           ))}
       </div>
 
-      {topChromeInset && (
+      {!isScrolledToBottom && (
         <div
           aria-hidden
-          data-sidebar-timeline-top-fade
-          className={cn([
-            "pointer-events-none absolute inset-x-0 top-0 z-[15]",
-            reservedTopChromeChipCount > 1
-              ? "bg-background h-28"
-              : reservedTopChromeChipCount === 1
-                ? "bg-background h-20"
-                : "from-background via-background/95 to-background/0 h-16 bg-linear-to-b from-60% via-85%",
-          ])}
+          data-sidebar-timeline-bottom-fade
+          className="from-background/0 to-background pointer-events-none absolute inset-x-0 bottom-0 z-30 h-7 bg-linear-to-b"
         />
       )}
 
-      {(showOpenCalendarChip ||
-        (topChromeInset && showCalendarSyncStatus) ||
-        upcomingMeetingStatus ||
-        showTopNowChip) && (
+      {topChromeInset && (
         <div
+          aria-hidden
+          data-sidebar-timeline-top-occluder
+          className="bg-background pointer-events-none absolute inset-x-0 top-0 z-10 h-12"
+        />
+      )}
+
+      {(showOpenCalendarChip || showUpcomingMeetingChip || showTopNowChip) && (
+        <div
+          data-sidebar-timeline-top-chip-stack
           className={cn([
             "absolute left-1/2 z-20 flex -translate-x-1/2 transform flex-col items-center gap-2",
-            topChromeInset ? "top-12" : "top-2",
+            topChipStackTopClassName,
           ])}
         >
           {showOpenCalendarChip && (
             <TimelineTopChip
-              ariaLabel="Open calendar"
+              ariaLabel={t`Open calendar`}
               icon={<CalendarDaysIcon size={12} />}
               onClick={handleOpenCalendar}
             >
-              Open calendar
+              <Trans>Open calendar</Trans>
             </TimelineTopChip>
           )}
-          {topChromeInset && showCalendarSyncStatus && (
-            <SidebarCalendarSyncStatus status={calendarSyncStatus} />
-          )}
-          {upcomingMeetingStatus && (
+          {upcomingMeetingStatus && showUpcomingMeetingChip && (
             <SidebarUpcomingMeetingStatus
               label={upcomingMeetingStatus.label}
+              onClick={scrollToUpcomingMeeting}
               title={upcomingMeetingStatus.title}
             />
           )}
@@ -484,70 +582,38 @@ export function TimelineView({
         </div>
       )}
 
-      {!isTodayVisible && !isScrolledPastToday && (
+      {!showUpcomingMeetingChip && !isTodayVisible && !isScrolledPastToday && (
         <TimelineNowChip
           onClick={scrollToToday}
           direction="down"
           className={cn([
             "absolute bottom-2 left-1/2 -translate-x-1/2 transform",
-            "z-20",
+            "z-40",
           ])}
         />
       )}
     </div>
   );
-}
+});
 
 function SidebarUpcomingMeetingStatus({
   label,
+  onClick,
   title,
 }: {
   label: string;
+  onClick: () => void;
   title: string;
 }) {
+  const { t } = useLingui();
   return (
     <TimelineTopChip
-      role="status"
       aria-live="polite"
-      ariaLabel={`${title || "Meeting"} ${label.toLowerCase()}`}
+      ariaLabel={`${title || t`Meeting`} ${label.toLowerCase()}`}
       data-sidebar-upcoming-meeting-status
-      className="border-destructive bg-destructive text-destructive-foreground shadow-md"
-      icon={
-        <span
-          aria-hidden
-          className="bg-destructive-foreground size-2 rounded-full"
-        />
-      }
-    >
-      {label}
-    </TimelineTopChip>
-  );
-}
-
-function SidebarCalendarSyncStatus({
-  status,
-}: {
-  status: SidebarCalendarSyncStatus;
-}) {
-  if (status === "idle") {
-    return null;
-  }
-
-  const label =
-    status === "scheduled" ? "Starting calendar sync" : "Syncing calendar";
-
-  return (
-    <TimelineTopChip
-      role="status"
-      aria-live="polite"
-      data-sidebar-calendar-sync-status
-      icon={
-        status === "syncing" ? (
-          <Spinner size={12} />
-        ) : (
-          <CalendarDaysIcon size={12} />
-        )
-      }
+      className="border-destructive bg-destructive text-destructive-foreground w-28 justify-center shadow-md"
+      icon={<ArrowUpIcon aria-hidden className="size-3" strokeWidth={2.4} />}
+      onClick={onClick}
     >
       {label}
     </TimelineTopChip>
@@ -567,12 +633,11 @@ function TimelineTopChip({
   className?: string;
   role?: string;
   "aria-live"?: "off" | "polite" | "assertive";
-  "data-sidebar-calendar-sync-status"?: true;
   "data-sidebar-upcoming-meeting-status"?: true;
   onClick?: () => void;
 }) {
   const className = cn([
-    "border-border bg-card/95 text-muted-foreground flex h-6 items-center gap-1 rounded-full border px-2.5 text-xs font-medium shadow-xs backdrop-blur",
+    "border-border bg-card text-muted-foreground flex h-6 items-center gap-1 rounded-full border px-2.5 text-xs font-medium shadow-xs",
     onClick && "hover:bg-accent hover:text-foreground transition-colors",
     "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-hidden",
     props.className,
@@ -641,54 +706,56 @@ function isFutureBucketLabel(label: string) {
   );
 }
 
-function getUpcomingMeetingStatus(
-  buckets: TimelineBucket[],
-  currentTimeMs: number,
-): { label: string; title: string } | null {
-  let nearest: { title: string; diffMs: number } | null = null;
-
-  for (const bucket of buckets) {
-    for (const item of bucket.items) {
-      if (item.type === "event" && item.data.is_all_day) {
-        continue;
-      }
-
-      const timestamp = getItemTimestamp(item);
-      if (!timestamp) {
-        continue;
-      }
-
-      const diffMs = timestamp.getTime() - currentTimeMs;
-      if (diffMs <= 0 || diffMs > UPCOMING_MEETING_VISIBLE_WINDOW_MS) {
-        continue;
-      }
-
-      if (!nearest || diffMs < nearest.diffMs) {
-        nearest = {
-          title: item.data.title || "Untitled",
-          diffMs,
-        };
-      }
-    }
-  }
-
-  if (!nearest) {
-    return null;
-  }
-
-  return {
-    label: formatUpcomingMeetingLabel(nearest.diffMs),
-    title: nearest.title,
-  };
+function isSelectAllShortcut(event: KeyboardEvent) {
+  return (
+    event.key.toLowerCase() === "a" &&
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !event.shiftKey
+  );
 }
 
-function formatUpcomingMeetingLabel(diffMs: number): string {
-  const totalSeconds = Math.max(1, Math.floor(diffMs / 1000));
-  if (totalSeconds < 60) {
-    return `Starts in ${totalSeconds}s`;
-  }
+function isSessionItemKey(key: string) {
+  return key.startsWith("session-");
+}
 
-  return `Starts in ${Math.floor(totalSeconds / 60)}m`;
+function hasSidebarNoteSelectionContext({
+  anchorId,
+  selectedIds,
+  selectedSessionId,
+}: {
+  anchorId: string | null;
+  selectedIds: string[];
+  selectedSessionId: string;
+}) {
+  const currentSessionKey = `session-${selectedSessionId}`;
+
+  return anchorId === currentSessionKey || selectedIds.some(isSessionItemKey);
+}
+
+function isTextEditingShortcutTarget(target: EventTarget | null) {
+  const element =
+    target instanceof Element
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+
+  return (
+    element !== null &&
+    Boolean(
+      element.closest(
+        [
+          "input",
+          "textarea",
+          "select",
+          "[contenteditable='true']",
+          "[role='textbox']",
+          ".ProseMirror",
+        ].join(","),
+      ),
+    )
+  );
 }
 
 function TimelineNowChip({
@@ -701,13 +768,14 @@ function TimelineNowChip({
   onClick: () => void;
 }) {
   const DirectionIcon = direction === "up" ? ArrowUpIcon : ArrowDownIcon;
+  const { t } = useLingui();
 
   return (
     <button
       type="button"
-      aria-label="Go back to now"
+      aria-label={t`Go back to now`}
       className={cn([
-        "border-border bg-card/95 text-foreground flex h-6 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold shadow-md backdrop-blur",
+        "border-border bg-card text-foreground flex h-6 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold shadow-md",
         "hover:border-border hover:bg-accent hover:text-foreground transition-colors",
         "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-hidden",
         className,
@@ -716,7 +784,9 @@ function TimelineNowChip({
     >
       {direction === "up" ? <DirectionIcon size={12} /> : null}
       <SunIcon size={13} className="shrink-0 text-yellow-400" />
-      <span>Now</span>
+      <span>
+        <Trans>Now</Trans>
+      </span>
       {direction === "down" ? <DirectionIcon size={12} /> : null}
     </button>
   );
@@ -758,7 +828,11 @@ function TodayBucket({
   suppressCurrentTimeIndicator,
   timezone,
   selectedIds,
-  flatItemKeys,
+  getFlatItemKeys,
+  upcomingItemKey,
+  upcomingItemLabel,
+  upcomingItemProgress,
+  upcomingItemNodeRef,
 }: {
   items: TimelineItem[];
   precision: TimelinePrecision;
@@ -768,7 +842,11 @@ function TodayBucket({
   suppressCurrentTimeIndicator: boolean;
   timezone?: string;
   selectedIds: string[];
-  flatItemKeys: string[];
+  getFlatItemKeys: () => string[];
+  upcomingItemKey?: string;
+  upcomingItemLabel?: string;
+  upcomingItemProgress?: number;
+  upcomingItemNodeRef: RefCallback<HTMLDivElement>;
 }) {
   const currentTimeMs = useCurrentTimeMs();
 
@@ -798,7 +876,7 @@ function TodayBucket({
             <CurrentTimeIndicator ref={registerIndicator} timezone={timezone} />
           )}
           <div className="text-muted-foreground px-3 py-4 text-center text-sm">
-            No items today
+            <Trans>No items today</Trans>
           </div>
         </>
       );
@@ -839,8 +917,18 @@ function TodayBucket({
           selected={selected}
           timezone={timezone}
           multiSelected={selectedIds.includes(itemKey)}
-          flatItemKeys={flatItemKeys}
+          getFlatItemKeys={getFlatItemKeys}
           selectedNodeRef={selected ? selectedNodeRef : undefined}
+          itemNodeRef={
+            itemKey === upcomingItemKey ? upcomingItemNodeRef : undefined
+          }
+          isUpcoming={itemKey === upcomingItemKey}
+          upcomingLabel={
+            itemKey === upcomingItemKey ? upcomingItemLabel : undefined
+          }
+          upcomingProgress={
+            itemKey === upcomingItemKey ? upcomingItemProgress : undefined
+          }
         />
       );
 
@@ -902,7 +990,11 @@ function TodayBucket({
     suppressCurrentTimeIndicator,
     timezone,
     selectedIds,
-    flatItemKeys,
+    getFlatItemKeys,
+    upcomingItemKey,
+    upcomingItemLabel,
+    upcomingItemProgress,
+    upcomingItemNodeRef,
   ]);
 
   return renderedEntries;
@@ -942,54 +1034,22 @@ function scrollTimelineItemIntoView(
   });
 }
 
-function useCalendarSyncStatus(): SidebarCalendarSyncStatus {
-  const manager = useManager();
-  const scheduledTaskRunIds = useScheduledTaskRunIds();
-  const runningTaskRunIds = useRunningTaskRunIds();
-  const currentTimeMs = useCurrentTimeMs(CALENDAR_SYNC_STATUS_TICK_MS);
+function isTimelineItemVisible(
+  container: HTMLDivElement | null,
+  item: HTMLDivElement | null,
+) {
+  if (!container || !item) {
+    return false;
+  }
 
-  return useMemo(() => {
-    if (!manager) {
-      return "idle";
-    }
+  const containerRect = container.getBoundingClientRect();
+  const itemRect = item.getBoundingClientRect();
+  const margin = 8;
 
-    const hasRunningSync = runningTaskRunIds?.some(
-      (taskRunId) =>
-        manager.getTaskRunInfo(taskRunId)?.taskId === CALENDAR_SYNC_TASK_ID,
-    );
-    if (hasRunningSync) {
-      return "syncing";
-    }
-
-    const visibleFrom = currentTimeMs - DUE_CALENDAR_SYNC_VISIBLE_WINDOW_MS;
-    const visibleUntil = currentTimeMs + DUE_CALENDAR_SYNC_VISIBLE_WINDOW_MS;
-    const hasDueScheduledSync = scheduledTaskRunIds?.some((taskRunId) => {
-      const info = manager.getTaskRunInfo(taskRunId);
-      return (
-        info?.taskId === CALENDAR_SYNC_TASK_ID &&
-        info.nextTimestamp >= visibleFrom &&
-        info.nextTimestamp <= visibleUntil
-      );
-    });
-
-    return hasDueScheduledSync ? "scheduled" : "idle";
-  }, [manager, scheduledTaskRunIds, runningTaskRunIds, currentTimeMs]);
-}
-
-function useTimelineTables(): {
-  timelineEventsTable: TimelineEventsTable;
-  timelineSessionsTable: TimelineSessionsTable;
-} {
-  const timelineEventsTable = main.UI.useResultTable(
-    main.QUERIES.timelineEvents,
-    main.STORE_ID,
+  return (
+    itemRect.bottom > containerRect.top + margin &&
+    itemRect.top < containerRect.bottom - margin
   );
-  const timelineSessionsTable = main.UI.useResultTable(
-    main.QUERIES.timelineSessions,
-    main.STORE_ID,
-  );
-
-  return { timelineEventsTable, timelineSessionsTable };
 }
 
 function useTimelineData({

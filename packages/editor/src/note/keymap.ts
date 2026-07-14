@@ -2,7 +2,6 @@ import {
   chainCommands,
   createParagraphNear,
   deleteSelection,
-  exitCode,
   joinBackward,
   joinForward,
   liftEmptyBlock,
@@ -330,6 +329,28 @@ function markInputRule(pattern: RegExp, markType: MarkType, delimLen: number) {
   });
 }
 
+function isInCodeInputContext(state: EditorState) {
+  const { $from } = state.selection;
+
+  for (let depth = $from.depth; depth > 0; depth--) {
+    if ($from.node(depth).type.spec.code) {
+      return true;
+    }
+  }
+
+  return Boolean(schema.marks.code.isInSet(state.storedMarks ?? $from.marks()));
+}
+
+function textReplacementRule(pattern: RegExp, replacement: string) {
+  return new InputRule(pattern, (state, _match, start, end) => {
+    if (isInCodeInputContext(state)) {
+      return null;
+    }
+
+    return state.tr.insertText(replacement, start, end);
+  });
+}
+
 function taskListRule() {
   return new InputRule(/^\s*\[([ x]?)\]\s$/, (state, match, start, end) => {
     const checked = match[1] === "x";
@@ -352,6 +373,8 @@ export function buildInputRules() {
       codeBlockRule(schema.nodes.codeBlock),
       horizontalRuleRule(),
       taskListRule(),
+      textReplacementRule(/->$/, "→"),
+      textReplacementRule(/\(c\)$/i, "©"),
       markInputRule(/(^|[^*])\*\*([^*]+)\*\*$/, schema.marks.bold, 2),
       markInputRule(/(^|[^~])~~([^~]+)~~$/, schema.marks.strike, 2),
       markInputRule(/(^|[^*])\*([^*]+)\*$/, schema.marks.italic, 1),
@@ -370,8 +393,6 @@ const mac =
     : false;
 
 export function buildKeymap(onNavigateToTitle?: (pixelWidth?: number) => void) {
-  const hardBreak = schema.nodes.hardBreak;
-
   const keys: Record<string, Command> = {};
 
   keys["Mod-z"] = undo;
@@ -381,17 +402,6 @@ export function buildKeymap(onNavigateToTitle?: (pixelWidth?: number) => void) {
   keys["Mod-b"] = toggleMark(schema.marks.bold);
   keys["Mod-i"] = toggleMark(schema.marks.italic);
   keys["Mod-`"] = toggleMark(schema.marks.code);
-
-  const hardBreakCmd: Command = chainCommands(exitCode, (state, dispatch) => {
-    if (dispatch) {
-      dispatch(
-        state.tr.replaceSelectionWith(hardBreak.create()).scrollIntoView(),
-      );
-    }
-    return true;
-  });
-  keys["Shift-Enter"] = hardBreakCmd;
-  if (mac) keys["Mod-Enter"] = hardBreakCmd;
 
   const exitCodeBlockOnEmptyLine: Command = (state, dispatch) => {
     const { $from } = state.selection;

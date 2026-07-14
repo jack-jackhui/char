@@ -5,7 +5,7 @@ use hypr_db_execute::{DbExecutor, ProxyQueryMethod, ProxyQueryResult};
 use hypr_db_reactive::{LiveQueryRuntime, QueryEventSink, SubscriptionRegistration};
 use tauri::ipc::Channel;
 
-use crate::{QueryEvent, Result};
+use crate::{QueryEvent, Result, TransactionStatement};
 
 #[derive(Clone)]
 pub struct QueryEventChannel(Channel<QueryEvent>);
@@ -31,6 +31,8 @@ impl QueryEventSink for QueryEventChannel {
 }
 
 pub struct PluginDbRuntime {
+    db: std::sync::Arc<Db>,
+    schema_ready: tokio::sync::OnceCell<()>,
     executor: DbExecutor,
     live_query_runtime: LiveQueryRuntime<QueryEventChannel>,
 }
@@ -38,17 +40,63 @@ pub struct PluginDbRuntime {
 impl PluginDbRuntime {
     pub fn new(db: std::sync::Arc<Db>) -> Self {
         Self {
+            db: std::sync::Arc::clone(&db),
+            schema_ready: tokio::sync::OnceCell::new(),
             executor: DbExecutor::new(std::sync::Arc::clone(&db)),
             live_query_runtime: LiveQueryRuntime::new(db),
         }
+    }
+
+    pub fn pool(&self) -> &sqlx::SqlitePool {
+        self.db.pool()
+    }
+
+    async fn ensure_app_schema(&self) -> Result<()> {
+        self.schema_ready
+            .get_or_try_init(|| async { hypr_db_app::prepare_schema(self.db.as_ref()).await })
+            .await?;
+        Ok(())
     }
 
     pub async fn execute(
         &self,
         sql: String,
         params: Vec<serde_json::Value>,
-    ) -> hypr_db_execute::Result<Vec<serde_json::Value>> {
-        self.executor.execute(sql, params).await
+    ) -> Result<Vec<serde_json::Value>> {
+        self.ensure_app_schema().await?;
+        Ok(self.executor.execute(sql, params).await?)
+    }
+
+    pub async fn execute_transaction(
+        &self,
+        statements: Vec<TransactionStatement>,
+    ) -> Result<Vec<u64>> {
+        self.ensure_app_schema().await?;
+        let mut transaction = self.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let mut rows_affected = Vec::with_capacity(statements.len());
+
+        for (statement_index, statement) in statements.into_iter().enumerate() {
+            let result = bind_params(
+                sqlx::query(sqlx::AssertSqlSafe(statement.sql.as_str())),
+                &statement.params,
+            )
+            .execute(&mut *transaction)
+            .await?;
+            let actual = result.rows_affected();
+            if let Some(expected) = statement.expected_rows_affected
+                && actual != expected
+            {
+                return Err(crate::Error::UnexpectedRowsAffected {
+                    statement_index,
+                    expected,
+                    actual,
+                });
+            }
+            rows_affected.push(actual);
+        }
+
+        transaction.commit().await?;
+        Ok(rows_affected)
     }
 
     pub async fn execute_proxy(
@@ -56,8 +104,9 @@ impl PluginDbRuntime {
         sql: String,
         params: Vec<serde_json::Value>,
         method: ProxyQueryMethod,
-    ) -> hypr_db_execute::Result<ProxyQueryResult> {
-        self.executor.execute_proxy(sql, params, method).await
+    ) -> Result<ProxyQueryResult> {
+        self.ensure_app_schema().await?;
+        Ok(self.executor.execute_proxy(sql, params, method).await?)
     }
 
     pub async fn subscribe(
@@ -65,13 +114,37 @@ impl PluginDbRuntime {
         sql: String,
         params: Vec<serde_json::Value>,
         sink: QueryEventChannel,
-    ) -> hypr_db_reactive::Result<SubscriptionRegistration> {
-        self.live_query_runtime.subscribe(sql, params, sink).await
+    ) -> Result<SubscriptionRegistration> {
+        self.ensure_app_schema().await?;
+        Ok(self.live_query_runtime.subscribe(sql, params, sink).await?)
     }
 
     pub async fn unsubscribe(&self, subscription_id: &str) -> hypr_db_reactive::Result<()> {
         self.live_query_runtime.unsubscribe(subscription_id).await
     }
+}
+
+fn bind_params<'q>(
+    mut query: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
+    params: &[serde_json::Value],
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
+    for param in params {
+        query = match param {
+            serde_json::Value::Null => query.bind(None::<String>),
+            serde_json::Value::Bool(value) => query.bind(*value),
+            serde_json::Value::Number(value) => {
+                if let Some(integer) = value.as_i64() {
+                    query.bind(integer)
+                } else {
+                    query.bind(value.as_f64().unwrap_or_default())
+                }
+            }
+            serde_json::Value::String(value) => query.bind(value.clone()),
+            other => query.bind(other.to_string()),
+        };
+    }
+
+    query
 }
 
 pub async fn open_app_db(db_path: Option<&Path>) -> Result<Db> {
@@ -89,7 +162,7 @@ pub async fn open_app_db(db_path: Option<&Path>) -> Result<Db> {
     })
     .await?;
 
-    hypr_db_migrate::migrate(&db, hypr_db_app::schema()).await?;
+    hypr_db_app::prepare_schema(&db).await?;
 
     Ok(db)
 }

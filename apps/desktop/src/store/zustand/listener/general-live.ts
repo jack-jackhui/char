@@ -12,6 +12,7 @@ import {
   type CaptureDataEvent,
   type CaptureConfigUpdate,
   type CaptureLifecycleEvent,
+  type CaptureSnapshot,
   type CaptureParams,
   type CaptureStatusEvent,
   type LiveTranscriptDelta,
@@ -31,7 +32,7 @@ import {
 } from "./general-shared";
 import type { TranscriptActions, TranscriptState } from "./transcript";
 
-import { buildSessionPath } from "~/store/tinybase/persister/shared/paths";
+import { getSessionResourcePath } from "~/session/resource-path";
 import { fromResult } from "~/stt/fromResult";
 
 type EventListeners = {
@@ -217,7 +218,11 @@ const createSessionEventHandlers = <T extends LiveStore>(
       get().handleTranscriptDelta(
         targetSessionId,
         payload.delta as unknown as LiveTranscriptDelta,
-        { updateLivePreview: get().live.sessionId === targetSessionId },
+        {
+          updateLivePreview:
+            get().live.sessionId === targetSessionId &&
+            get().live.liveTranscriptionActive === true,
+        },
       );
       return;
     }
@@ -251,6 +256,13 @@ export const startLiveSession = <T extends LiveStore>(
   targetSessionId: string,
   params: CaptureParams,
 ): Promise<boolean> => {
+  clearLiveEventUnlisteners(
+    get().live.eventUnlistenersBySession[targetSessionId],
+  );
+  setLiveState(set, (live) => {
+    delete live.eventUnlistenersBySession[targetSessionId];
+  });
+
   const handlers = createSessionEventHandlers(set, get, targetSessionId);
 
   const program = Effect.gen(function* () {
@@ -277,7 +289,7 @@ export const startLiveSession = <T extends LiveStore>(
       catch: (error) => error,
     });
 
-    const sessionPath = buildSessionPath(dataDirPath, targetSessionId);
+    const sessionPath = getSessionResourcePath(dataDirPath, targetSessionId);
     const app_meeting = micUsingApps?.[0] ?? null;
     const triggerAppIds = getAutoStopTriggerAppIds(micUsingApps, bundleId);
 
@@ -335,11 +347,149 @@ export const startLiveSession = <T extends LiveStore>(
   );
 };
 
+export const attachLiveSession = <T extends LiveStore>(
+  set: StoreApi<T>["setState"],
+  get: StoreApi<T>["getState"],
+  targetSessionId: string,
+): Promise<void> => {
+  const currentLive = get().live;
+  if (currentLive.eventUnlistenersBySession[targetSessionId]) {
+    return Promise.resolve();
+  }
+
+  const pendingUnlisteners: (() => void)[] = [];
+  let registeredUnlisteners = pendingUnlisteners;
+  setLiveState(set, (live) => {
+    live.eventUnlistenersBySession[targetSessionId] = pendingUnlisteners;
+    if (!live.sessionId) {
+      live.sessionId = targetSessionId;
+    }
+  });
+
+  const handlers = createSessionEventHandlers(set, get, targetSessionId);
+
+  const program = Effect.gen(function* () {
+    const unlisteners = yield* listenToAllSessionEvents(handlers);
+    if (
+      get().live.eventUnlistenersBySession[targetSessionId] !==
+      pendingUnlisteners
+    ) {
+      clearLiveEventUnlisteners(unlisteners);
+      return;
+    }
+
+    registeredUnlisteners = unlisteners;
+    setLiveState(set, (live) => {
+      live.eventUnlistenersBySession[targetSessionId] = unlisteners;
+    });
+
+    const snapshot = yield* fromResult(listenerCommands.getCaptureSnapshot());
+    applyCaptureSnapshot(set, get, targetSessionId, snapshot);
+  });
+
+  return Effect.runPromiseExit(program).then((exit) =>
+    Exit.match(exit, {
+      onFailure: (cause) => {
+        console.error("[listener] failed to attach live session:", cause);
+        clearLiveEventUnlisteners(registeredUnlisteners);
+        setLiveState(set, (live) => {
+          if (
+            live.eventUnlistenersBySession[targetSessionId] ===
+            registeredUnlisteners
+          ) {
+            delete live.eventUnlistenersBySession[targetSessionId];
+          }
+          if (
+            live.sessionId === targetSessionId &&
+            live.status === "inactive"
+          ) {
+            live.sessionId = null;
+          }
+        });
+      },
+      onSuccess: () => undefined,
+    }),
+  );
+};
+
+function applyCaptureSnapshot<T extends GeneralState>(
+  set: StoreApi<T>["setState"],
+  get: StoreApi<T>["getState"],
+  targetSessionId: string,
+  snapshot: CaptureSnapshot,
+) {
+  if (
+    snapshot.state === "active" &&
+    snapshot.activeSessionId === targetSessionId
+  ) {
+    const currentLive = get().live;
+    if (currentLive.sessionId !== targetSessionId) {
+      clearLiveInterval(currentLive.intervalId);
+    }
+
+    const intervalId =
+      currentLive.sessionId === targetSessionId && currentLive.intervalId
+        ? currentLive.intervalId
+        : setInterval(() => {
+            setLiveState(set, (live) => {
+              if (
+                live.sessionId === targetSessionId &&
+                live.status === "active"
+              ) {
+                live.seconds += 1;
+              }
+            });
+          }, 1000);
+
+    setLiveState(set, (live) => {
+      markLiveActive(
+        live,
+        targetSessionId,
+        intervalId,
+        snapshot.requestedLiveTranscription ?? true,
+        snapshot.liveTranscriptionActive ?? true,
+        null,
+      );
+    });
+    return;
+  }
+
+  if (
+    snapshot.state === "finalizing" &&
+    snapshot.finalizingSessionIds.includes(targetSessionId)
+  ) {
+    setLiveState(set, (live) => {
+      if (!live.sessionId) {
+        live.sessionId = targetSessionId;
+      }
+      markLiveFinalizing(live, targetSessionId);
+    });
+    return;
+  }
+
+  setLiveState(set, (live) => {
+    if (live.sessionId === targetSessionId && live.status === "inactive") {
+      live.sessionId = null;
+    }
+  });
+}
+
 export const stopLiveSession = <T extends GeneralState>(
   set: StoreApi<T>["setState"],
   get: StoreApi<T>["getState"],
 ) => {
   const sessionId = get().live.sessionId;
+
+  if (sessionId) {
+    setLiveState(set, (live) => {
+      if (live.sessionId !== sessionId || live.status !== "active") {
+        return;
+      }
+
+      clearLiveInterval(live.intervalId);
+      markLiveFinalizing(live, sessionId);
+    });
+  }
 
   const program = Effect.gen(function* () {
     yield* stopSessionEffect();
@@ -350,6 +500,23 @@ export const stopLiveSession = <T extends GeneralState>(
       onFailure: (cause) => {
         console.error("Failed to stop session:", cause);
         setLiveState(set, (live) => {
+          if (sessionId && live.sessionId === sessionId) {
+            delete live.finalizingBySession[sessionId];
+            if (live.status === "finalizing") {
+              const intervalId = setInterval(() => {
+                setLiveState(set, (currentLive) => {
+                  if (
+                    currentLive.sessionId === sessionId &&
+                    currentLive.status === "active"
+                  ) {
+                    currentLive.seconds += 1;
+                  }
+                });
+              }, 1000);
+              live.status = "active";
+              live.intervalId = intervalId;
+            }
+          }
           live.loading = false;
         });
       },
@@ -366,7 +533,7 @@ export const stopLiveSession = <T extends GeneralState>(
           getIdentifier().catch(() => "com.hyprnote.stable"),
         ])
           .then(([dataDirPath, bundleId]) => {
-            const sessionPath = buildSessionPath(dataDirPath, sessionId);
+            const sessionPath = getSessionResourcePath(dataDirPath, sessionId);
             return hooksCommands.runEventHooks({
               afterListeningStopped: {
                 args: {

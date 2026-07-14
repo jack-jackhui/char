@@ -1,3 +1,4 @@
+import { useLingui } from "@lingui/react/macro";
 import { useForm } from "@tanstack/react-form";
 import { CheckIcon, PencilIcon, XIcon } from "lucide-react";
 import { useState } from "react";
@@ -6,25 +7,21 @@ import { Button } from "@hypr/ui/components/ui/button";
 import { Input } from "@hypr/ui/components/ui/input";
 import { format, safeFormat, safeParseDate } from "@hypr/utils";
 
-import * as main from "~/store/tinybase/store/main";
+import { useSession, useUpdateSession } from "~/session/queries";
 
 export function DateEditor({ sessionId }: { sessionId: string }) {
+  const { t } = useLingui();
   const [isEditing, setIsEditing] = useState(false);
-  const createdAt = main.UI.useCell(
-    "sessions",
-    sessionId,
-    "created_at",
-    main.STORE_ID,
-  );
+  const createdAt = useSession(sessionId)?.created_at;
   const noteDate = safeFormat(
     createdAt ?? new Date(),
     "MMM d, yyyy h:mm a",
-    "Unknown date",
+    t`Unknown date`,
   );
 
   if (!isEditing) {
     return (
-      <div className="flex h-9 items-center justify-between gap-3">
+      <div className="flex h-7 items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-muted-foreground text-sm">{noteDate}</div>
         </div>
@@ -32,9 +29,9 @@ export function DateEditor({ sessionId }: { sessionId: string }) {
           type="button"
           variant="ghost"
           size="icon"
-          className="text-muted-foreground hover:bg-accent hover:text-foreground size-7 rounded-md"
+          className="text-muted-foreground hover:bg-accent hover:text-foreground size-7 rounded-full"
           onClick={() => setIsEditing(true)}
-          aria-label="Edit date"
+          aria-label={t`Edit date`}
         >
           <PencilIcon size={16} />
         </Button>
@@ -64,14 +61,8 @@ function EditableDateForm({
   onCancel?: () => void;
   onSaved?: () => void;
 }) {
-  const handleChangeCreatedAt = main.UI.useSetCellCallback(
-    "sessions",
-    sessionId,
-    "created_at",
-    (value: string) => value,
-    [],
-    main.STORE_ID,
-  );
+  const { t } = useLingui();
+  const updateSession = useUpdateSession(sessionId);
 
   const form = useForm({
     defaultValues: {
@@ -82,7 +73,7 @@ function EditableDateForm({
         if (!value.createdAt.trim()) {
           return {
             fields: {
-              createdAt: "Date and time are required",
+              createdAt: t`Date and time are required`,
             },
           };
         }
@@ -90,7 +81,7 @@ function EditableDateForm({
         if (!toIsoString(value.createdAt)) {
           return {
             fields: {
-              createdAt: "Enter a valid date and time",
+              createdAt: t`Enter a valid date and time`,
             },
           };
         }
@@ -98,13 +89,13 @@ function EditableDateForm({
         return undefined;
       },
     },
-    onSubmit: ({ value }) => {
+    onSubmit: async ({ value }) => {
       const nextCreatedAt = toIsoString(value.createdAt);
       if (!nextCreatedAt) {
         return;
       }
 
-      handleChangeCreatedAt(nextCreatedAt);
+      await updateSession({ created_at: nextCreatedAt });
       onSaved?.();
     },
   });
@@ -113,11 +104,11 @@ function EditableDateForm({
     <div className="flex flex-col gap-2">
       <form.Field name="createdAt">
         {(field) => (
-          <div className="flex h-9 items-center gap-0">
+          <div className="flex h-7 items-center gap-0">
             <Input
               autoFocus
               type="datetime-local"
-              className="flex-1 border-0 px-0 shadow-none focus-visible:ring-0"
+              className="h-7 flex-1 border-0 px-0 py-0 shadow-none focus-visible:ring-0"
               value={field.state.value}
               onChange={(e) => field.handleChange(e.target.value)}
               onKeyDown={(e) => {
@@ -138,9 +129,9 @@ function EditableDateForm({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="text-muted-foreground size-7 shrink-0 rounded-md hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50 dark:hover:text-red-300"
+                className="text-muted-foreground size-7 shrink-0 rounded-full hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50 dark:hover:text-red-300"
                 onClick={onCancel}
-                aria-label="Cancel date edit"
+                aria-label={t`Cancel date edit`}
               >
                 <XIcon size={16} />
               </Button>
@@ -152,10 +143,10 @@ function EditableDateForm({
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="text-muted-foreground size-7 shrink-0 rounded-md hover:bg-green-50 hover:text-green-600 dark:hover:bg-green-950/50 dark:hover:text-green-300"
+                  className="text-muted-foreground size-7 shrink-0 rounded-full hover:bg-green-50 hover:text-green-600 dark:hover:bg-green-950/50 dark:hover:text-green-300"
                   onClick={() => void form.handleSubmit()}
                   disabled={!canSubmit}
-                  aria-label="Save date"
+                  aria-label={t`Save date`}
                 >
                   <CheckIcon size={16} />
                 </Button>

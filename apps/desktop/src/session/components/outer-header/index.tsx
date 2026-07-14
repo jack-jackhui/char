@@ -1,65 +1,97 @@
-import { ChevronDownIcon, HeadsetIcon, MicOff } from "lucide-react";
+import { useLingui } from "@lingui/react/macro";
+import {
+  ChevronDownIcon,
+  HeadsetIcon,
+  SquareIcon,
+  VideoIcon,
+} from "lucide-react";
+import { useCallback } from "react";
 
 import { commands as openerCommands } from "@hypr/plugin-opener2";
-import { DancingSticks } from "@hypr/ui/components/ui/dancing-sticks";
 import { cn, safeParseDate } from "@hypr/utils";
 
+import { RecordingIcon, useHasTranscript } from "../shared";
 import { MetadataButton } from "./metadata";
 import { OverflowButton } from "./overflow";
 
 import { useNow } from "~/calendar/hooks";
 import { useShell } from "~/contexts/shell";
+import { useEventCountdown } from "~/session/hooks/useEventCountdown";
 import {
   getRemoteMeeting,
   type RemoteMeeting,
 } from "~/session/hooks/useRemoteMeeting";
-import { useSessionEvent } from "~/store/tinybase/hooks";
+import { useSessionEvent } from "~/session/hooks/useSessionEvent";
 import type { EditorView } from "~/store/zustand/tabs/schema";
 import { useListener } from "~/stt/contexts";
+import { useStartListening } from "~/stt/useStartListening";
+import {
+  isMainWebviewWindow,
+  requestMainListenerControl,
+} from "~/stt/window-control";
 
 export function OuterHeader({
   sessionId,
   currentView,
+  standaloneWindow = false,
   title,
+  centerTitle = false,
 }: {
   sessionId: string;
   currentView: EditorView;
+  standaloneWindow?: boolean;
   title?: React.ReactNode;
+  centerTitle?: boolean;
 }) {
   const { leftsidebar } = useShell();
   const sessionMode = useListener((state) => state.getSessionMode(sessionId));
-  const showSidebarTimelineHeaderGutter = !leftsidebar.expanded;
+  const showSidebarTimelineHeaderGutter =
+    !standaloneWindow && !leftsidebar.expanded;
   const showExpandedSidebarTimelineHeader = leftsidebar.expanded;
-  const reserveCollapsedLiveControls =
-    showSidebarTimelineHeaderGutter && isSidebarStopButtonMode(sessionMode);
 
   return (
     <div
+      data-tauri-drag-region
       className={cn([
         "relative flex w-full items-center",
-        showSidebarTimelineHeaderGutter ? "h-11" : "h-12",
+        "h-12",
         showSidebarTimelineHeaderGutter && "pl-[156px]",
       ])}
     >
       {title ? (
         <div
+          data-tauri-drag-region
           className={cn([
             "pointer-events-none absolute inset-y-0 flex items-center",
-            reserveCollapsedLiveControls ? "right-[153px]" : "right-[70px]",
-            showSidebarTimelineHeaderGutter
-              ? "left-[104px]"
-              : showExpandedSidebarTimelineHeader
-                ? "left-0"
-                : "left-[114px]",
+            centerTitle && "justify-center",
+            "right-[70px]",
+            standaloneWindow
+              ? "left-[76px]"
+              : showSidebarTimelineHeaderGutter
+                ? "left-[104px]"
+                : showExpandedSidebarTimelineHeader
+                  ? "left-0"
+                  : "left-[114px]",
           ])}
         >
-          <div className="pointer-events-auto w-full min-w-0">{title}</div>
+          <div
+            data-tauri-drag-region
+            className="pointer-events-auto max-w-full min-w-0"
+          >
+            {title}
+          </div>
         </div>
       ) : null}
-      <div className="relative z-10 ml-auto flex shrink-0 items-center gap-0 pr-1">
-        <SidebarModeStopButton sessionMode={sessionMode} />
+      <div
+        data-tauri-drag-region
+        className="relative z-10 ml-auto flex shrink-0 items-center gap-0 pr-1"
+      >
         <HeaderMeetingControl sessionId={sessionId} sessionMode={sessionMode} />
-        <OverflowButton sessionId={sessionId} currentView={currentView} />
+        <OverflowButton
+          standaloneWindow={standaloneWindow}
+          sessionId={sessionId}
+          currentView={currentView}
+        />
       </div>
     </div>
   );
@@ -73,100 +105,160 @@ function HeaderMeetingControl({
   sessionMode: string;
 }) {
   const sessionEvent = useSessionEvent(sessionId);
-
-  if (!sessionEvent) {
-    return <MetadataButton sessionId={sessionId} />;
-  }
+  const now = useNow();
 
   return (
-    <EventMeetingControl
+    <HeaderMeetingActionPill
       sessionId={sessionId}
       event={sessionEvent}
+      now={now}
       sessionMode={sessionMode}
     />
   );
 }
 
-function EventMeetingControl({
+function HeaderMeetingActionPill({
   sessionId,
   event,
+  now,
   sessionMode,
 }: {
   sessionId: string;
-  event: {
-    ended_at?: string;
-    meeting_link?: string;
-  };
+  event: { ended_at?: string; meeting_link?: string } | null;
+  now: Date;
   sessionMode: string;
 }) {
-  const now = useNow();
-  const remote = getRemoteMeeting(event.meeting_link);
-  const inProgress =
-    sessionMode === "active" ||
-    sessionMode === "finalizing" ||
-    sessionMode === "running_batch";
-  const endedAt = event.ended_at ? safeParseDate(event.ended_at) : null;
+  const startListening = useStartListening(sessionId);
+  const { stop, stopTranscription } = useListener((state) => ({
+    stop: state.stop,
+    stopTranscription: state.stopTranscription,
+  }));
+  const remote = getRemoteMeeting(event?.meeting_link);
+  const meetingLink = event?.meeting_link || null;
+  const endedAt = event?.ended_at ? safeParseDate(event.ended_at) : null;
   const ended = !!endedAt && endedAt.getTime() <= now.getTime();
+  const hasTranscript = useHasTranscript(sessionId);
+  const { t } = useLingui();
+  const countdown = useEventCountdown(sessionId);
+  const start = useCallback(() => {
+    if (!isMainWebviewWindow()) {
+      void requestMainListenerControl("start", sessionId);
+      return;
+    }
 
-  if (inProgress) {
-    return <MetadataButton sessionId={sessionId} />;
-  }
+    void startListening();
+  }, [sessionId, startListening]);
+  const stopListening = useCallback(() => {
+    if (!isMainWebviewWindow()) {
+      void requestMainListenerControl("stop", sessionId);
+      return;
+    }
 
-  if (remote && !ended) {
-    return <HeaderMeetingJoinButton sessionId={sessionId} remote={remote} />;
-  }
+    stop();
+  }, [sessionId, stop]);
+  const action = (() => {
+    if (sessionMode === "active") {
+      return {
+        label: t`Stop`,
+        title: t`Stop listening`,
+        icon: <SquareIcon className="size-3 fill-current text-red-500" />,
+        onClick: stopListening,
+      };
+    }
 
-  return <MetadataButton sessionId={sessionId} />;
-}
+    if (sessionMode === "running_batch") {
+      return {
+        label: t`Stop`,
+        title: t`Stop transcription`,
+        icon: <SquareIcon className="size-3 fill-current text-red-500" />,
+        onClick: () => {
+          void stopTranscription(sessionId);
+        },
+      };
+    }
 
-function HeaderMeetingJoinButton({
-  sessionId,
-  remote,
-}: {
-  sessionId: string;
-  remote: RemoteMeeting;
-}) {
-  const { icon, name } = getMeetingDisplay(remote.type);
-  const label = `Join ${name}`;
-  const handleJoin = () => {
-    void openerCommands.openUrl(remote.url, null);
-  };
+    if (meetingLink && !ended) {
+      return {
+        label: t`Join & record`,
+        title: t`Join meeting and record`,
+        icon: remote ? getMeetingDisplay(remote.type).icon : undefined,
+        onClick: () => {
+          void openerCommands.openUrl(meetingLink, null);
+          start();
+        },
+      };
+    }
+
+    if (ended) {
+      return {
+        label: t`Resume`,
+        title: t`Resume listening`,
+        icon: <RecordingIcon />,
+        onClick: start,
+      };
+    }
+
+    return {
+      label: hasTranscript ? t`Resume` : t`Record`,
+      title: hasTranscript ? t`Resume listening` : t`Record`,
+      icon: <RecordingIcon />,
+      onClick: start,
+    };
+  })();
+  const disabled = sessionMode === "finalizing";
+  const showCountdown =
+    Boolean(countdown.label) &&
+    sessionMode !== "active" &&
+    sessionMode !== "running_batch" &&
+    sessionMode !== "finalizing";
 
   return (
-    <div className="border-border bg-card text-foreground mr-1 flex h-8 max-w-56 shrink-0 items-center overflow-hidden rounded-full border shadow-[0_1px_4px_rgba(0,0,0,0.08)]">
-      <button
-        type="button"
-        data-tauri-drag-region="false"
-        aria-label={label}
-        title={label}
-        onClick={handleJoin}
-        className={cn([
-          "flex h-full min-w-0 items-center gap-1.5 px-3",
-          "text-sm font-medium",
-          "hover:bg-accent transition-colors",
-        ])}
-      >
-        {icon}
-        <span className="truncate">{label}</span>
-      </button>
-      <MetadataButton
-        sessionId={sessionId}
-        renderTrigger={({ open, label: metadataLabel }) => (
-          <button
-            type="button"
-            data-tauri-drag-region="false"
-            aria-label={metadataLabel}
-            title={metadataLabel}
-            className={cn([
-              "border-border text-muted-foreground flex h-full w-7 shrink-0 items-center justify-center border-l",
-              "hover:bg-accent hover:text-foreground transition-colors",
-              open && "bg-accent text-foreground",
-            ])}
-          >
-            <ChevronDownIcon size={14} />
-          </button>
-        )}
-      />
+    <div className="mr-1 flex min-w-0 shrink-0 items-center gap-2">
+      {showCountdown ? (
+        <div
+          data-header-meeting-countdown
+          className="text-muted-foreground max-w-40 truncate font-mono text-xs whitespace-nowrap"
+        >
+          {countdown.label}
+        </div>
+      ) : null}
+      <div className="border-border bg-card text-foreground flex h-7 max-w-56 shrink-0 items-center overflow-hidden rounded-full border">
+        <button
+          type="button"
+          data-tauri-drag-region="false"
+          aria-label={action.label}
+          title={action.title}
+          disabled={disabled}
+          onClick={action.onClick}
+          className={cn([
+            "flex h-full min-w-0 items-center gap-1.5 py-0 pr-1.5 pl-2.5",
+            "text-sm font-medium",
+            "hover:bg-accent transition-colors",
+            disabled && "cursor-default opacity-60 hover:bg-transparent",
+          ])}
+        >
+          {action.icon}
+          <span className="truncate">{action.label}</span>
+        </button>
+        <MetadataButton
+          sessionId={sessionId}
+          renderTrigger={({ open, label: metadataLabel }) => (
+            <button
+              type="button"
+              data-tauri-drag-region="false"
+              aria-label={metadataLabel}
+              title={metadataLabel}
+              className={cn([
+                "text-muted-foreground flex h-full w-5 shrink-0 items-center justify-center",
+                "hover:bg-accent hover:text-foreground transition-colors",
+                open && "bg-accent text-foreground",
+              ])}
+            >
+              <ChevronDownIcon size={14} />
+            </button>
+          )}
+        />
+      </div>
     </div>
   );
 }
@@ -193,93 +285,15 @@ function getMeetingDisplay(type: RemoteMeeting["type"]) {
         name: "Teams",
         icon: <img src="/assets/teams.png" alt="" width={18} height={18} />,
       };
+    case "cal-com":
+      return {
+        name: "Cal.com",
+        icon: <VideoIcon size={18} />,
+      };
     default:
       return {
         name: "Meeting",
         icon: <HeadsetIcon size={18} />,
       };
   }
-}
-
-function SidebarModeStopButton({ sessionMode }: { sessionMode: string }) {
-  const { leftsidebar } = useShell();
-  const { amplitude, degraded, muted, stop } = useListener((state) => ({
-    amplitude: state.live.amplitude,
-    degraded: state.live.degraded,
-    muted: state.live.muted,
-    stop: state.stop,
-  }));
-  const active = isSidebarStopButtonMode(sessionMode);
-  const finalizing = sessionMode === "finalizing";
-
-  if (leftsidebar.expanded || !active) {
-    return null;
-  }
-
-  const accent = degraded ? "amber" : "red";
-  const colors = {
-    red: {
-      button:
-        "bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-600 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950 dark:hover:text-red-200",
-      sticks: "#ef4444",
-      stop: "bg-red-500",
-    },
-    amber: {
-      button:
-        "bg-amber-50 text-amber-500 hover:bg-amber-100 hover:text-amber-600 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950 dark:hover:text-amber-200",
-      sticks: "#f59e0b",
-      stop: "bg-amber-500",
-    },
-  }[accent];
-
-  return (
-    <button
-      type="button"
-      data-tauri-drag-region="false"
-      onClick={finalizing ? undefined : stop}
-      disabled={finalizing}
-      className={cn([
-        "group inline-flex items-center justify-center rounded-full text-sm font-medium",
-        finalizing
-          ? ["bg-muted text-muted-foreground cursor-wait"]
-          : [colors.button],
-        "h-7 w-20",
-        "disabled:pointer-events-none disabled:opacity-50",
-      ])}
-      aria-label={finalizing ? "Finalizing" : "Stop listening"}
-    >
-      {finalizing ? (
-        <div className="flex items-center gap-1.5">
-          <span className="animate-pulse">...</span>
-        </div>
-      ) : (
-        <>
-          <div
-            className={cn(["flex items-center gap-1.5", "group-hover:hidden"])}
-          >
-            {muted && <MicOff size={14} />}
-            <DancingSticks
-              amplitude={Math.min(
-                Math.hypot(amplitude.mic, amplitude.speaker),
-                1,
-              )}
-              color={colors.sticks}
-              height={18}
-              width={60}
-            />
-          </div>
-          <div
-            className={cn(["hidden items-center gap-1.5", "group-hover:flex"])}
-          >
-            <span className={cn(["size-2 rounded-none", colors.stop])} />
-            <span className="text-xs">Stop</span>
-          </div>
-        </>
-      )}
-    </button>
-  );
-}
-
-function isSidebarStopButtonMode(sessionMode: string) {
-  return sessionMode === "active" || sessionMode === "finalizing";
 }

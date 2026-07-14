@@ -34,6 +34,7 @@ pub enum BatchProvider {
     Am,
     Soniqo,
     AquaVoice,
+    Cartesia,
 }
 
 impl BatchProvider {
@@ -51,6 +52,7 @@ impl BatchProvider {
             Self::Mistral => Some(AdapterKind::Mistral),
             Self::Hyprnote => Some(AdapterKind::Hyprnote),
             Self::AquaVoice => Some(AdapterKind::AquaVoice),
+            Self::Cartesia => Some(AdapterKind::Cartesia),
             Self::Am | Self::WhisperLocal | Self::Soniqo | Self::DashScope => None,
         }
     }
@@ -201,7 +203,7 @@ async fn run_batch_inner(
         BatchProvider::WhisperLocal => {
             run_progressive_batch_session(runtime, params, listen_params).await
         }
-        BatchProvider::Soniqo => run_soniqo_batch(params, listen_params).await,
+        BatchProvider::Soniqo => run_soniqo_batch(runtime, params, listen_params).await,
         BatchProvider::OpenAI => {
             if OpenAIAdapter::supports_progressive_batch_model(listen_params.model.as_deref()) {
                 run_progressive_batch_session(runtime, params, listen_params).await

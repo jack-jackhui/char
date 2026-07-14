@@ -1,3 +1,4 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import { ArrowDownUp, BookText, Plus, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -13,6 +14,7 @@ import { cn } from "@hypr/utils";
 
 import { type WebTemplate } from "./codec";
 import { getTemplateCopyTitle, type UserTemplate } from "./queries";
+import { TemplateIconGlyph } from "./template-icon";
 import { useTemplateTab } from "./utils";
 
 import { useNativeContextMenu } from "~/shared/hooks/useNativeContextMenu";
@@ -26,6 +28,7 @@ export function TemplatesSidebarContent({
 }: {
   tab: Extract<Tab, { type: "templates" }>;
 }) {
+  const { t } = useLingui();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
   const [sortOption, setSortOption] = useState<SortOption>("alphabetical");
@@ -51,6 +54,7 @@ export function TemplatesSidebarContent({
         title: getTemplateCopyTitle(template.title),
         description: template.description ?? "",
         category: template.category,
+        icon: template.icon,
         targets: template.targets,
         sections: template.sections.map((section) => ({ ...section })),
       });
@@ -293,7 +297,7 @@ export function TemplatesSidebarContent({
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
       <div>
-        <CustomSidebarHeader title="Templates">
+        <CustomSidebarHeader title={<Trans>Templates</Trans>}>
           {userTemplates.length > 1 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -310,12 +314,12 @@ export function TemplatesSidebarContent({
                   <DropdownMenuItem
                     onClick={() => setSortOption("alphabetical")}
                   >
-                    A to Z
+                    <Trans>A to Z</Trans>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => setSortOption("reverse-alphabetical")}
                   >
-                    Z to A
+                    <Trans>Z to A</Trans>
                   </DropdownMenuItem>
                 </AppFloatingPanel>
               </DropdownMenuContent>
@@ -349,7 +353,7 @@ export function TemplatesSidebarContent({
                   setSearch("");
                 }
               }}
-              placeholder="Search templates..."
+              placeholder={t`Search templates...`}
               className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-sm placeholder:text-sm focus:outline-hidden"
             />
             {search && (
@@ -360,7 +364,7 @@ export function TemplatesSidebarContent({
                   "text-muted-foreground hover:text-muted-foreground",
                   "transition-colors",
                 ])}
-                aria-label="Clear search"
+                aria-label={t`Clear search`}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -394,7 +398,7 @@ export function TemplatesSidebarContent({
         ) : (
           <>
             {hasResults && (
-              <div className="pt-3">
+              <div className="pt-1">
                 {combinedTemplates.map((item) =>
                   item.source === "user" ? (
                     <TemplateListItem
@@ -417,7 +421,10 @@ export function TemplatesSidebarContent({
                       ])}
                     >
                       <div className="flex items-center gap-2">
-                        <BookText className="text-muted-foreground h-4 w-4 shrink-0" />
+                        <TemplateIconGlyph
+                          icon={item.template.icon}
+                          className="size-4 text-sm"
+                        />
                         <div className="min-w-0 flex-1">
                           <div className="truncate font-medium">
                             {item.title}
@@ -431,7 +438,7 @@ export function TemplatesSidebarContent({
             )}
 
             {isWebLoading && !hasResults && (
-              <div className="pt-3">
+              <div className="pt-1">
                 <div className="flex flex-col gap-1">
                   {[0, 1, 2, 3].map((index) => (
                     <div
@@ -504,7 +511,7 @@ function TemplateListItem({
       ])}
     >
       <div className="flex items-center gap-2">
-        <BookText className="text-muted-foreground h-4 w-4 shrink-0" />
+        <TemplateIconGlyph icon={template.icon} className="size-4 text-sm" />
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">
             {template.title?.trim() || "Untitled"}

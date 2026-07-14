@@ -12,7 +12,6 @@ import { useBillingAccess } from "~/auth/billing";
 import { env } from "~/env";
 import { waitForBillingUpdate } from "~/shared/billing";
 import { configurePaidSettings } from "~/shared/config/configure-paid-settings";
-import * as settings from "~/store/tinybase/store/settings";
 
 export type TrialPhase =
   | "checking"
@@ -24,10 +23,15 @@ export type TrialPhase =
 export function useTrialFlow(onContinue: () => void) {
   const auth = useAuth();
   const billing = useBillingAccess();
-  const store = settings.UI.useStore(settings.STORE_ID);
   const hasTriggeredRef = useRef(false);
 
-  const mutation = useMutation({
+  const {
+    mutate: triggerTrial,
+    data: trialResult,
+    isError,
+    isPending,
+    isSuccess,
+  } = useMutation({
     mutationFn: async () => {
       const headers = auth.getHeaders();
       if (!headers) throw new Error("no headers");
@@ -66,7 +70,7 @@ export function useTrialFlow(onContinue: () => void) {
         event: "trial_flow_skipped",
         properties: { reason: "already_paid" },
       });
-      if (store) configurePaidSettings(store);
+      void configurePaidSettings();
       setTimeout(onContinue, 1500);
       return;
     }
@@ -77,14 +81,14 @@ export function useTrialFlow(onContinue: () => void) {
         event: "trial_flow_skipped",
         properties: { reason: "already_trialing" },
       });
-      if (store) configurePaidSettings(store);
+      void configurePaidSettings();
       setTimeout(onContinue, 1500);
       return;
     }
 
     hasTriggeredRef.current = true;
-    mutation.mutate();
-  }, [auth, billing, store, mutation, onContinue]);
+    triggerTrial();
+  }, [auth, billing, onContinue, triggerTrial]);
 
   if (!auth?.session) return null;
   if (!billing.isReady) return "checking" as const;
@@ -92,17 +96,17 @@ export function useTrialFlow(onContinue: () => void) {
   if (billing.isPaid && !billing.isTrialing) return "already-paid" as const;
   if (billing.isTrialing) return "already-trialing" as const;
 
-  if (mutation.isPending) return "starting" as const;
+  if (isPending) return "starting" as const;
 
-  if (mutation.isSuccess) {
-    const reason = mutation.data?.reason;
+  if (isSuccess) {
+    const reason = trialResult?.reason;
     if (reason === "started" || reason === "not_eligible") {
       return { done: reason };
     }
     return { done: "error" as const };
   }
 
-  if (mutation.isError) {
+  if (isError) {
     return { done: "error" as const };
   }
 

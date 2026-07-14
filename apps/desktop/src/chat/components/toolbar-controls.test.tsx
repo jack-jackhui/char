@@ -15,27 +15,50 @@ vi.mock("@hypr/ui/components/ui/button", () => ({
 }));
 
 vi.mock("@hypr/ui/components/ui/dropdown-menu", () => ({
-  AppFloatingPanel: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
+  AppFloatingPanel: ({
+    children,
+    className,
+  }: {
+    children: ReactNode;
+    className?: string;
+  }) => (
+    <div className={className} data-testid="chat-history-panel">
+      {children}
+    </div>
   ),
   DropdownMenu: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
-  DropdownMenuContent: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
+  DropdownMenuContent: ({
+    avoidCollisions,
+    children,
+    className,
+    side,
+    sideOffset,
+  }: {
+    avoidCollisions?: boolean;
+    children: ReactNode;
+    className?: string;
+    side?: string;
+    sideOffset?: number;
+  }) => (
+    <div
+      className={className}
+      data-avoid-collisions={String(avoidCollisions)}
+      data-side={side}
+      data-side-offset={sideOffset}
+      data-testid="chat-history-menu"
+    >
+      {children}
+    </div>
   ),
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => (
     <>{children}</>
   ),
 }));
 
-vi.mock("~/store/tinybase/store/main", () => ({
-  STORE_ID: "main",
-  UI: {
-    useCell: () => undefined,
-    useRow: () => undefined,
-    useSortedRowIds: () => [],
-  },
+vi.mock("~/chat/store/queries", () => ({
+  useRecentChatGroups: () => [],
 }));
 
 import { ChatToolbarControls } from "./toolbar-controls";
@@ -45,7 +68,7 @@ describe("ChatToolbarControls", () => {
     cleanup();
   });
 
-  it("renders the dark chat title trigger as a pill", () => {
+  it("renders the dark chat history trigger as a pill button", () => {
     render(
       <ChatToolbarControls
         currentChatGroupId={undefined}
@@ -56,11 +79,16 @@ describe("ChatToolbarControls", () => {
       />,
     );
 
-    const title = screen.getByText("Ask Anarlog AI anything");
-    expect(title.closest("button")?.className).toContain("rounded-full");
+    const historyButton = screen.getByRole("button", { name: "Chat history" });
+    expect(historyButton.className).toContain("rounded-full");
+    expect(historyButton.className).toContain("h-8");
+    expect(historyButton.className).toContain("w-auto");
+    expect(historyButton.className).toContain("gap-1.5");
+    expect(historyButton.className).toContain("hover:bg-primary-foreground/14");
+    expect(screen.queryByText("Ask Anarlog AI anything")).toBeNull();
   });
 
-  it("keeps the light chat title readable on the card shell", () => {
+  it("renders the light chat history trigger without title text", () => {
     const { container } = render(
       <ChatToolbarControls
         currentChatGroupId={undefined}
@@ -71,16 +99,41 @@ describe("ChatToolbarControls", () => {
       />,
     );
 
-    const title = screen.getByText("Ask Anarlog AI anything");
-    const titleButton = title.closest("button");
+    const historyButton = screen.getByRole("button", { name: "Chat history" });
     expect(container.firstElementChild?.className).toContain("px-3");
     expect(container.firstElementChild?.className).not.toContain("pl-2");
     expect(container.firstElementChild?.className).not.toContain("pr-2");
-    expect(titleButton?.className).toContain("-ml-2");
-    expect(titleButton?.className).toContain("px-2");
-    expect(title.className).toContain("text-foreground");
-    expect(title.className).toContain("text-[15px]");
-    expect(title.className).not.toContain("text-muted-foreground");
+    expect(historyButton.className).toContain("-ml-2");
+    expect(historyButton.className).toContain("h-8");
+    expect(historyButton.className).toContain("w-auto");
+    expect(historyButton.className).toContain("gap-1.5");
+    expect(historyButton.className).toContain("text-muted-foreground");
+    expect(historyButton.className).toContain("hover:bg-muted/80");
+    expect(historyButton.textContent).toBe("");
+    expect(screen.queryByText("Ask Anarlog AI anything")).toBeNull();
+  });
+
+  it("keeps the history menu below the trigger and scrolls inside the panel", () => {
+    render(
+      <ChatToolbarControls
+        currentChatGroupId={undefined}
+        onNewChat={vi.fn()}
+        onOpenRightPanel={vi.fn()}
+        onSelectChat={vi.fn()}
+        surface="light"
+      />,
+    );
+
+    const menu = screen.getByTestId("chat-history-menu");
+    const panel = screen.getByTestId("chat-history-panel");
+
+    expect(menu.dataset.side).toBe("bottom");
+    expect(menu.dataset.sideOffset).toBe("4");
+    expect(menu.dataset.avoidCollisions).toBe("false");
+    expect(menu.className).toContain("w-72");
+    expect(menu.className).toContain("max-w-[calc(100vw-2rem)]");
+    expect(panel.className).toContain("max-h-80");
+    expect(panel.className).toContain("overflow-y-auto");
   });
 
   it("renders dark toolbar action buttons as circles without tooltips", () => {
@@ -99,22 +152,21 @@ describe("ChatToolbarControls", () => {
     const rightPanelButton = screen.getByRole("button", {
       name: "Open in right panel",
     });
-    const closeButton = screen.getByRole("button", { name: "Close chat" });
 
     expect(newChatButton.className).toContain("rounded-full");
-    expect(newChatButton.className).toContain("hover:!bg-primary-foreground/7");
+    expect(newChatButton.className).toContain(
+      "hover:!bg-primary-foreground/14",
+    );
     expect(newChatButton.getAttribute("title")).toBeNull();
     expect(rightPanelButton.className).toContain("rounded-full");
     expect(rightPanelButton.className).toContain(
-      "hover:!bg-primary-foreground/7",
+      "hover:!bg-primary-foreground/14",
     );
     expect(rightPanelButton.getAttribute("title")).toBeNull();
-    expect(closeButton.className).toContain("rounded-full");
-    expect(closeButton.className).toContain("hover:!bg-primary-foreground/7");
-    expect(closeButton.getAttribute("title")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close chat" })).toBeNull();
   });
 
-  it("renders and wires close in the floating toolbar", () => {
+  it("renders floating toolbar actions without a close button", () => {
     const onClose = vi.fn();
     const onOpenRightPanel = vi.fn();
 
@@ -133,16 +185,16 @@ describe("ChatToolbarControls", () => {
     const rightPanelButton = screen.getByRole("button", {
       name: "Open in right panel",
     });
-    const closeButton = screen.getByRole("button", { name: "Close chat" });
     const actions = container.querySelector("[data-chat-toolbar-actions]");
 
     fireEvent.click(rightPanelButton);
-    fireEvent.click(closeButton);
 
     expect(actions?.className).toContain("gap-0");
     expect(actions?.className).not.toContain("gap-1");
+    expect(rightPanelButton.className).toContain("hover:!bg-muted/80");
     expect(onOpenRightPanel).toHaveBeenCalled();
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Close chat" })).toBeNull();
   });
 
   it("uses the shared toolbar padding in the right panel", () => {
@@ -160,9 +212,7 @@ describe("ChatToolbarControls", () => {
       />,
     );
 
-    const titleButton = screen
-      .getByText("Ask Anarlog AI anything")
-      .closest("button");
+    const historyButton = screen.getByRole("button", { name: "Chat history" });
 
     expect(container.firstElementChild?.className).toContain("px-3");
     expect(container.firstElementChild?.className).not.toContain("px-5");
@@ -172,14 +222,16 @@ describe("ChatToolbarControls", () => {
     const actions = container.querySelector("[data-chat-toolbar-actions]");
     expect(actions?.className).toContain("gap-0");
     expect(actions?.className).not.toContain("gap-1");
-    expect(titleButton?.className).toContain("-ml-2");
-    expect(titleButton?.className).toContain("px-2");
+    expect(historyButton.className).toContain("-ml-2");
+    expect(historyButton.className).toContain("h-8");
+    expect(historyButton.className).toContain("w-auto");
+    expect(screen.queryByText("Ask Anarlog AI anything")).toBeNull();
     const floatButton = screen.getByRole("button", { name: "Float chat" });
     const closeButton = screen.getByRole("button", { name: "Close chat" });
-    expect(floatButton.className).not.toContain("bg-muted");
-    expect(floatButton.className).not.toContain("text-foreground");
+    expect(floatButton.className).toContain("hover:!bg-muted/80");
+    expect(floatButton.className).toContain("hover:!text-foreground");
     expect(floatButton.className).not.toContain("mr-1");
-    expect(closeButton.className).not.toContain("bg-muted");
+    expect(closeButton.className).toContain("hover:!bg-muted/80");
     expect(
       screen.queryByRole("button", { name: "Open in right panel" }),
     ).toBeNull();

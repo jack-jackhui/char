@@ -1,10 +1,72 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-import type { SubscriptionRegistration } from "./bindings.gen";
+import type {
+  GetMeetingInput,
+  GetMeetingTranscriptInput as GeneratedGetMeetingTranscriptInput,
+  GetRecurringMeetingHistoryInput as GeneratedGetRecurringMeetingHistoryInput,
+  LegacyCleanupResult,
+  LegacyCleanupStatus,
+  LegacyImportReport,
+  ListMeetingsInput as GeneratedListMeetingsInput,
+  Meeting,
+  MeetingPage,
+  SubscriptionRegistration,
+  TranscriptPage,
+} from "./bindings.gen";
+
+export type {
+  GetMeetingInput,
+  LegacyCleanupResult,
+  LegacyCleanupStatus,
+  LegacyImportReport,
+  Meeting,
+  MeetingPage,
+  TranscriptPage,
+} from "./bindings.gen";
+
+export type ListMeetingsInput = Partial<GeneratedListMeetingsInput>;
+export type GetMeetingTranscriptInput = Pick<
+  GeneratedGetMeetingTranscriptInput,
+  "meeting_id"
+> &
+  Partial<Omit<GeneratedGetMeetingTranscriptInput, "meeting_id">>;
+export type GetRecurringMeetingHistoryInput = Pick<
+  GeneratedGetRecurringMeetingHistoryInput,
+  "meeting_id"
+> &
+  Partial<Omit<GeneratedGetRecurringMeetingHistoryInput, "meeting_id">>;
+
+export type TransactionStatement = {
+  sql: string;
+  params: unknown[];
+  expectedRowsAffected?: number;
+};
 
 export type QueryEvent<T = Record<string, unknown>> =
   | { event: "result"; data: T[] }
   | { event: "error"; data: string };
+
+export async function listMeetings(
+  input: ListMeetingsInput,
+): Promise<MeetingPage> {
+  return invoke("plugin:db|list_meetings", { input });
+}
+
+export async function getMeeting(input: GetMeetingInput): Promise<Meeting> {
+  return invoke("plugin:db|get_meeting", { input });
+}
+
+export async function getMeetingTranscript(
+  input: GetMeetingTranscriptInput,
+): Promise<TranscriptPage> {
+  return invoke("plugin:db|get_meeting_transcript", { input });
+}
+
+export async function getRecurringMeetingHistory(
+  input: GetRecurringMeetingHistoryInput,
+): Promise<MeetingPage> {
+  return invoke("plugin:db|get_recurring_meeting_history", { input });
+}
 
 // Generic query path: returns named object rows for app-level SQL consumers.
 export async function execute<T = Record<string, unknown>>(
@@ -14,6 +76,12 @@ export async function execute<T = Record<string, unknown>>(
   return invoke("plugin:db|execute", { sql, params });
 }
 
+export async function executeTransaction(
+  statements: TransactionStatement[],
+): Promise<number[]> {
+  return invoke("plugin:db|execute_transaction", { statements });
+}
+
 // Drizzle proxy path: returns raw positional rows in sqlite-proxy format.
 export async function executeProxy(
   sql: string,
@@ -21,6 +89,22 @@ export async function executeProxy(
   method: "run" | "all" | "get" | "values",
 ): Promise<{ rows: unknown[] }> {
   return invoke("plugin:db|execute_proxy", { sql, params, method });
+}
+
+export async function getLegacyImportReport(): Promise<LegacyImportReport> {
+  return invoke("plugin:db|get_legacy_import_report");
+}
+
+export async function getLegacyCleanupStatus(): Promise<LegacyCleanupStatus> {
+  return invoke("plugin:db|get_legacy_cleanup_status");
+}
+
+export async function cleanupLegacyFiles(): Promise<LegacyCleanupResult> {
+  return invoke("plugin:db|cleanup_legacy_files");
+}
+
+export async function runLegacyImport(dryRun = false): Promise<string> {
+  return invoke("plugin:db|run_legacy_import", { dryRun });
 }
 
 export async function subscribe<T = Record<string, unknown>>(

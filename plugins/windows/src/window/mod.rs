@@ -1,6 +1,7 @@
 pub(crate) mod composer;
 pub(crate) mod devtools_panel;
 pub(crate) mod floating_bar;
+pub(crate) mod live_caption;
 mod v1;
 
 pub type AppWindow = v1::AppWindow;
@@ -30,4 +31,14 @@ pub trait WindowImpl:
         &self,
         app: &tauri::AppHandle<tauri::Wry>,
     ) -> Result<tauri::WebviewWindow, crate::Error>;
+
+    fn position_new_window(
+        &self,
+        app: &tauri::AppHandle<tauri::Wry>,
+        window: &tauri::WebviewWindow<tauri::Wry>,
+    ) -> Result<(), crate::Error> {
+        let _ = app;
+        let _ = window;
+        Ok(())
+    }
 }

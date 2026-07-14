@@ -33,9 +33,9 @@ export const isTabInputSupported = (tab: WindowsTabInput): tab is TabInput => {
 export type SettingsTab =
   | "account"
   | "app"
-  | "data"
   | "notifications"
   | "permissions"
+  | "personalization"
   | "transcription"
   | "intelligence"
   | "todo";
@@ -44,9 +44,9 @@ const isSettingsTab = (tab: string | null | undefined): tab is SettingsTab => {
   switch (tab) {
     case "account":
     case "app":
-    case "data":
     case "notifications":
     case "permissions":
+    case "personalization":
     case "transcription":
     case "intelligence":
     case "todo":
@@ -61,9 +61,9 @@ export const normalizeSettingsTab = (
 ): Exclude<SettingsTab, "account"> => {
   switch (tab) {
     case "app":
-    case "data":
     case "notifications":
     case "permissions":
+    case "personalization":
     case "transcription":
     case "intelligence":
     case "todo":

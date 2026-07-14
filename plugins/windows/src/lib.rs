@@ -87,6 +87,7 @@ fn make_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             events::VisibilityEvent,
             events::FloatingBarStop,
             events::FloatingBarOpenMain,
+            events::FloatingBarSettingsChange,
             events::DevtoolsPanelAction,
         ])
         .commands(tauri_specta::collect_commands![
@@ -106,6 +107,9 @@ fn make_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::floating_bar_show,
             commands::floating_bar_hide,
             commands::floating_bar_update,
+            commands::live_caption_show,
+            commands::live_caption_hide,
+            commands::live_caption_update,
             commands::devtools_panel_show,
             commands::devtools_panel_hide,
         ])

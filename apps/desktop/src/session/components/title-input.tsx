@@ -1,3 +1,4 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import { usePrevious } from "@uidotdev/usehooks";
 import {
   type CSSProperties,
@@ -6,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -14,7 +16,7 @@ import { useResizeObserver } from "usehooks-ts";
 import { cn } from "@hypr/utils";
 
 import { useTitleGenerating } from "~/ai/hooks";
-import * as main from "~/store/tinybase/store/main";
+import { useSession, useUpdateSession } from "~/session/queries";
 import { useLiveTitle } from "~/store/zustand/live-title";
 import { type Tab } from "~/store/zustand/tabs";
 
@@ -31,6 +33,7 @@ export const TitleInput = forwardRef<
     onTransferContentToEditor?: (content: string) => void;
     onFocusEditorAtStart?: () => void;
     onFocusEditorAtPixelWidth?: (pixelWidth: number) => void;
+    variant?: "title" | "breadcrumb";
   }
 >(
   (
@@ -39,6 +42,7 @@ export const TitleInput = forwardRef<
       onTransferContentToEditor,
       onFocusEditorAtStart,
       onFocusEditorAtPixelWidth,
+      variant = "title",
     },
     ref,
   ) => {
@@ -46,11 +50,11 @@ export const TitleInput = forwardRef<
       id: sessionId,
       state: { view },
     } = tab;
-    const store = main.UI.useStore(main.STORE_ID);
     const isGenerating = useTitleGenerating(sessionId);
     const wasGenerating = usePrevious(isGenerating);
     const [showRevealAnimation, setShowRevealAnimation] = useState(false);
     const [generatedTitle, setGeneratedTitle] = useState<string | null>(null);
+    const storeTitle = useSession(sessionId)?.title;
 
     const editorId = view ? "active" : "inactive";
     const inputRef = useRef<TitleInputHandle>(null);
@@ -59,30 +63,33 @@ export const TitleInput = forwardRef<
 
     useEffect(() => {
       if (wasGenerating && !isGenerating) {
-        const title = store?.getCell("sessions", sessionId, "title") as
-          | string
-          | undefined;
-        setGeneratedTitle(title ?? null);
+        setGeneratedTitle(storeTitle ?? null);
         setShowRevealAnimation(true);
         const timer = setTimeout(() => {
           setShowRevealAnimation(false);
         }, 1000);
         return () => clearTimeout(timer);
       }
-    }, [wasGenerating, isGenerating, store, sessionId]);
-
-    const getInitialTitle = useCallback(() => {
-      return (store?.getCell("sessions", sessionId, "title") as string) ?? "";
-    }, [store, sessionId]);
+    }, [wasGenerating, isGenerating, storeTitle]);
 
     if (isGenerating) {
       return (
         <div
           data-tauri-drag-region="false"
-          className="flex h-8 w-full items-center justify-start"
+          className={cn([
+            "flex w-full items-center justify-start",
+            variant === "breadcrumb" ? "h-5" : "h-8",
+          ])}
         >
-          <span className="text-muted-foreground animate-pulse text-xl font-semibold">
-            Generating title...
+          <span
+            className={cn([
+              "text-muted-foreground animate-pulse",
+              variant === "breadcrumb"
+                ? "text-sm leading-5"
+                : "text-xl font-semibold",
+            ])}
+          >
+            <Trans>Generating title...</Trans>
           </span>
         </div>
       );
@@ -92,9 +99,19 @@ export const TitleInput = forwardRef<
       return (
         <div
           data-tauri-drag-region="false"
-          className="flex h-8 w-full items-center justify-start overflow-hidden"
+          className={cn([
+            "flex w-full items-center justify-start overflow-hidden",
+            variant === "breadcrumb" ? "h-5" : "h-8",
+          ])}
         >
-          <span className="animate-reveal-left text-xl font-semibold whitespace-nowrap">
+          <span
+            className={cn([
+              "animate-reveal-left whitespace-nowrap",
+              variant === "breadcrumb"
+                ? "text-sm leading-5"
+                : "text-xl font-semibold",
+            ])}
+          >
             {generatedTitle}
           </span>
         </div>
@@ -106,10 +123,10 @@ export const TitleInput = forwardRef<
         ref={inputRef}
         sessionId={sessionId}
         editorId={editorId}
-        getInitialTitle={getInitialTitle}
         onTransferContentToEditor={onTransferContentToEditor}
         onFocusEditorAtStart={onFocusEditorAtStart}
         onFocusEditorAtPixelWidth={onFocusEditorAtPixelWidth}
+        variant={variant}
       />
     );
   },
@@ -121,34 +138,36 @@ const TitleInputInner = memo(
     {
       sessionId: string;
       editorId: string;
-      getInitialTitle: () => string;
       onTransferContentToEditor?: (content: string) => void;
       onFocusEditorAtStart?: () => void;
       onFocusEditorAtPixelWidth?: (pixelWidth: number) => void;
+      variant: "title" | "breadcrumb";
     }
   >(
     (
       {
         sessionId,
         editorId,
-        getInitialTitle,
         onTransferContentToEditor,
         onFocusEditorAtStart,
         onFocusEditorAtPixelWidth,
+        variant,
       },
       ref,
     ) => {
-      const [localTitle, setLocalTitle] = useState(() => getInitialTitle());
+      const { t } = useLingui();
+      const storeTitle = useSession(sessionId)?.title;
+      const updateSession = useUpdateSession(sessionId);
+      const [draftTitle, setDraftTitle] = useState<string | null>(null);
       const [isOverflowing, setIsOverflowing] = useState(false);
       const [overflowDistance, setOverflowDistance] = useState(0);
       const [showStartFade, setShowStartFade] = useState(false);
       const [showEndFade, setShowEndFade] = useState(false);
       const [isTitleFocused, setIsTitleFocused] = useState(false);
-      const isFocused = useRef(false);
       const internalRef = useRef<HTMLInputElement>(null);
-      const store = main.UI.useStore(main.STORE_ID);
       const setLiveTitle = useLiveTitle((s) => s.setTitle);
       const clearLiveTitle = useLiveTitle((s) => s.clearTitle);
+      const title = draftTitle ?? storeTitle ?? "";
 
       const updateOverflowState = useCallback(
         (node?: HTMLInputElement | null) => {
@@ -206,7 +225,7 @@ const TitleInputInner = memo(
             }
           : undefined;
       const showHoverReveal =
-        isOverflowing && !isTitleFocused && localTitle.length > 0;
+        isOverflowing && !isTitleFocused && title.length > 0;
       const titleHoverScrollStyle = showHoverReveal
         ? ({
             "--title-hover-scroll-distance": `-${Math.ceil(
@@ -218,6 +237,14 @@ const TitleInputInner = memo(
             ).toFixed(2)}s`,
           } as CSSProperties)
         : undefined;
+      const visibleTitleLength = Math.max(
+        title.length || t`Untitled`.length,
+        t`Untitled`.length,
+      );
+      const titleShellStyle = {
+        ...titleFadeStyle,
+        width: `calc(${visibleTitleLength}ch + 2px)`,
+      };
 
       useImperativeHandle(
         ref,
@@ -260,35 +287,23 @@ const TitleInputInner = memo(
         [],
       );
 
-      useEffect(() => {
-        if (!store) return;
+      useLayoutEffect(() => {
+        requestAnimationFrame(() => updateOverflowState());
+      }, [title, updateOverflowState]);
 
-        const listenerId = store.addCellListener(
-          "sessions",
-          sessionId,
-          "title",
-          (_store, _tableId, _rowId, _cellId, newValue) => {
-            if (!isFocused.current) {
-              setLocalTitle((newValue as string) ?? "");
-              requestAnimationFrame(() => updateOverflowState());
-            }
-          },
-        );
-
-        return () => {
-          store.delListener(listenerId);
-        };
-      }, [store, sessionId, updateOverflowState]);
-
-      const setStoreTitle = main.UI.useSetPartialRowCallback(
-        "sessions",
-        sessionId,
-        (title: string) => ({ title }),
-        [],
-        main.STORE_ID,
+      const setStoreTitle = useCallback(
+        (title: string) =>
+          updateSession({ title }).catch((error) => {
+            console.error("[title-input] failed to persist title", error);
+          }),
+        [updateSession],
       );
 
       const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (isComposingKeyEvent(e)) {
+          return;
+        }
+
         if (e.key === "ArrowUp") {
           e.preventDefault();
           return;
@@ -303,8 +318,8 @@ const TitleInputInner = memo(
           const beforeCursor = input.value.slice(0, cursorPos);
           const afterCursor = input.value.slice(cursorPos);
 
-          setLocalTitle(beforeCursor);
-          setStoreTitle(beforeCursor);
+          setDraftTitle(beforeCursor);
+          void setStoreTitle(beforeCursor);
           clearLiveTitle(sessionId);
 
           if (afterCursor) {
@@ -348,18 +363,25 @@ const TitleInputInner = memo(
       return (
         <div
           data-tauri-drag-region="false"
-          style={titleFadeStyle}
-          className="group/title-input relative flex h-8 w-full items-center overflow-hidden"
+          style={titleShellStyle}
+          className={cn([
+            "group/title-input relative flex max-w-full items-center overflow-hidden",
+            variant === "breadcrumb"
+              ? "h-5 text-sm leading-5"
+              : "h-8 text-xl font-semibold",
+          ])}
         >
           <input
             data-tauri-drag-region="false"
+            data-session-title-input
+            aria-label={t`Session title`}
             ref={setInputRef}
             id={`title-input-${sessionId}-${editorId}`}
-            placeholder="Untitled"
+            placeholder={t`Untitled`}
             type="text"
             onChange={(e) => {
               const value = e.target.value;
-              setLocalTitle(value);
+              setDraftTitle(value);
               setLiveTitle(sessionId, value);
               updateOverflowState(e.target);
             }}
@@ -367,24 +389,33 @@ const TitleInputInner = memo(
             onKeyDown={handleKeyDown}
             onKeyUp={(e) => updateOverflowState(e.currentTarget)}
             onFocus={() => {
-              isFocused.current = true;
+              setDraftTitle(title);
               setIsTitleFocused(true);
               updateOverflowState();
             }}
             onBlur={(e) => {
-              isFocused.current = false;
               setIsTitleFocused(false);
-              setStoreTitle(localTitle);
+              void setStoreTitle(e.target.value).finally(() => {
+                setDraftTitle(null);
+              });
               clearLiveTitle(sessionId);
               updateOverflowState(e.target);
             }}
             onScroll={(e) => updateOverflowState(e.currentTarget)}
             onSelect={(e) => updateOverflowState(e.currentTarget)}
-            value={localTitle}
+            value={title}
+            size={visibleTitleLength}
             className={cn([
               "w-full min-w-0 transition-opacity duration-200",
               "border-none bg-transparent focus:outline-hidden",
-              "placeholder:text-muted-foreground text-left text-xl font-semibold",
+              "placeholder:text-muted-foreground text-left",
+              variant === "breadcrumb"
+                ? "h-5 appearance-none p-0 text-sm leading-5 text-neutral-700 focus:underline"
+                : "text-xl font-semibold",
+              variant === "breadcrumb" &&
+                (isTitleFocused
+                  ? "overflow-x-auto whitespace-nowrap"
+                  : "truncate"),
               showHoverReveal && "text-transparent caret-transparent",
             ])}
           />
@@ -395,9 +426,14 @@ const TitleInputInner = memo(
             >
               <span
                 style={titleHoverScrollStyle}
-                className="group-hover/title-input:animate-title-hover-scroll text-xl font-semibold whitespace-nowrap group-hover/title-input:will-change-transform"
+                className={cn([
+                  "group-hover/title-input:animate-title-hover-scroll whitespace-nowrap group-hover/title-input:will-change-transform",
+                  variant === "breadcrumb"
+                    ? "text-sm leading-5"
+                    : "text-xl font-semibold",
+                ])}
               >
-                {localTitle}
+                {title}
               </span>
             </div>
           ) : null}
@@ -406,6 +442,14 @@ const TitleInputInner = memo(
     },
   ),
 );
+
+function isComposingKeyEvent(event: React.KeyboardEvent<HTMLInputElement>) {
+  return (
+    event.nativeEvent.isComposing ||
+    event.key === "Process" ||
+    event.keyCode === 229
+  );
+}
 
 function getTitleFadeMask({
   showStartFade,

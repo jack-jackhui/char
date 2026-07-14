@@ -2,24 +2,26 @@ import { memo, useCallback, useEffect, useMemo } from "react";
 
 import { cn } from "@hypr/utils";
 
+import { useSearch } from "../../search/context";
 import { useRenderedTranscriptData, useTranscriptOffset } from "./data-hooks";
-import { SegmentRenderer } from "./segment";
+import {
+  EMPTY_TRANSCRIPT_SEARCH,
+  SegmentRenderer,
+  type TranscriptSearchRenderState,
+} from "./segment";
 import {
   createSegmentKey,
   segmentsShallowEqual,
   useStableSegments,
 } from "./segment-hooks";
 
-import * as main from "~/store/tinybase/store/main";
 import {
   mergeRenderedAndLiveSegments,
   type Segment,
   type SegmentWord,
 } from "~/stt/live-segment";
-import {
-  defaultRenderLabelContext,
-  SpeakerLabelManager,
-} from "~/stt/segment/shared";
+import { useTranscriptLabelContext } from "~/stt/queries";
+import { SpeakerLabelManager } from "~/stt/segment/shared";
 import { isTranscriptWordSeekable } from "~/stt/timing";
 
 export function RenderTranscript({
@@ -96,14 +98,36 @@ const SegmentsList = memo(
     audioExists: boolean;
     maxSpeakerNumber?: number;
   }) => {
-    const store = main.UI.useStore(main.STORE_ID);
+    const labelContext = useTranscriptLabelContext(transcriptId);
+    const search = useSearch();
     const speakerLabelManager = useMemo(() => {
-      if (!store) {
-        return new SpeakerLabelManager();
+      return labelContext
+        ? SpeakerLabelManager.fromSegments(
+            segments,
+            labelContext,
+            maxSpeakerNumber,
+          )
+        : new SpeakerLabelManager();
+    }, [labelContext, maxSpeakerNumber, segments]);
+    const transcriptSearch = useMemo<TranscriptSearchRenderState>(() => {
+      const query = search?.query.trim() ?? "";
+      if (!search?.isVisible || !query) {
+        return EMPTY_TRANSCRIPT_SEARCH;
       }
-      const ctx = defaultRenderLabelContext(store);
-      return SpeakerLabelManager.fromSegments(segments, ctx, maxSpeakerNumber);
-    }, [maxSpeakerNumber, segments, store]);
+
+      return {
+        query,
+        activeMatchId: search.activeMatchId,
+        caseSensitive: search.caseSensitive,
+        wholeWord: search.wholeWord,
+      };
+    }, [
+      search?.activeMatchId,
+      search?.caseSensitive,
+      search?.isVisible,
+      search?.query,
+      search?.wholeWord,
+    ]);
 
     const seekAndPlay = useCallback(
       (word: SegmentWord) => {
@@ -143,6 +167,7 @@ const SegmentsList = memo(
               currentMs={currentMs}
               seekAndPlay={seekAndPlay}
               audioExists={audioExists}
+              search={transcriptSearch}
             />
           </div>
         ))}

@@ -1,5 +1,5 @@
 import type { EditorView } from "prosemirror-view";
-import { forwardRef, useMemo } from "react";
+import { forwardRef, useCallback, useMemo } from "react";
 
 import { parseJsonContent } from "@hypr/editor/markdown";
 import {
@@ -8,13 +8,20 @@ import {
   type NoteEditorRef,
 } from "@hypr/editor/note";
 
+import { AudioDropTarget } from "../audio-drop-target";
+import { useNoteFileHandlerConfig } from "../file-handler";
+
 import { AppLinkView } from "~/editor-bridge/app-link-view";
 import { useMentionConfig } from "~/editor-bridge/mention-config";
 import { openEditorLink } from "~/editor-bridge/open-editor-link";
 import { sessionMentionDropConfig } from "~/editor-bridge/session-mention-drop";
 import { SessionNodeView } from "~/editor-bridge/session-view";
-import { useFileUpload } from "~/shared/hooks/useFileUpload";
-import * as main from "~/store/tinybase/store/main";
+import { hasStoredNoteContent } from "~/session/components/shared";
+import { useUpdateEnhancedNoteContent } from "~/session/queries";
+import {
+  ensureFirstLineTitle,
+  extractFirstLineTitle,
+} from "~/session/title-content";
 
 const extraNodeViews = { appLink: AppLinkView, session: SessionNodeView };
 
@@ -22,7 +29,9 @@ export const EnhancedEditor = forwardRef<
   NoteEditorRef,
   {
     sessionId: string;
+    sessionTitle: string;
     enhancedNoteId: string;
+    content: string;
     contentOverride?: JSONContent;
     onNavigateToTitle?: (pixelWidth?: number) => void;
     onViewReady?: (view: EditorView) => void;
@@ -32,7 +41,9 @@ export const EnhancedEditor = forwardRef<
   (
     {
       sessionId,
+      sessionTitle,
       enhancedNoteId,
+      content,
       contentOverride,
       onNavigateToTitle,
       onViewReady,
@@ -40,39 +51,51 @@ export const EnhancedEditor = forwardRef<
     },
     ref,
   ) => {
-    const onFileUpload = useFileUpload(sessionId);
-    const content = main.UI.useCell(
-      "enhanced_notes",
+    const { audioDropTargetProps, fileHandlerConfig, isAudioDragActive } =
+      useNoteFileHandlerConfig(sessionId);
+    const updateContent = useUpdateEnhancedNoteContent(
       enhancedNoteId,
-      "content",
-      main.STORE_ID,
+      sessionId,
     );
 
     const initialContent = useMemo<JSONContent>(
-      () => contentOverride ?? parseJsonContent(content as string),
-      [content, contentOverride],
+      () =>
+        ensureFirstLineTitle(
+          contentOverride ?? parseJsonContent(content),
+          sessionTitle,
+        ),
+      [content, contentOverride, sessionTitle],
     );
     const persistChanges = contentOverride === undefined;
     const editorKey = persistChanges
       ? `enhanced-note-${enhancedNoteId}`
       : `enhanced-note-${enhancedNoteId}-preview`;
 
-    const handleChange = main.UI.useSetPartialRowCallback(
-      "enhanced_notes",
-      enhancedNoteId,
-      (input: JSONContent) => ({ content: JSON.stringify(input) }),
-      [],
-      main.STORE_ID,
+    const handleChange = useCallback(
+      (input: JSONContent) => {
+        const title = extractFirstLineTitle(input);
+        const nextTitle =
+          title !== null || hasStoredNoteContent(content)
+            ? (title ?? "")
+            : undefined;
+        void updateContent(JSON.stringify(input), nextTitle).catch((error) => {
+          console.error("[enhanced-editor] failed to persist summary", error);
+        });
+      },
+      [content, updateContent],
     );
 
-    const fileHandlerConfig = useMemo(() => ({ onFileUpload }), [onFileUpload]);
     const mentionConfig = useMentionConfig();
 
     return (
-      <div className="h-full">
+      <AudioDropTarget
+        className="h-full"
+        targetProps={audioDropTargetProps}
+        isActive={isAudioDragActive}
+      >
         <NoteEditor
           ref={ref}
-          className="enhanced-summary-editor"
+          className="session-note-editor enhanced-summary-editor"
           key={editorKey}
           initialContent={initialContent}
           handleChange={persistChanges ? handleChange : undefined}
@@ -91,7 +114,7 @@ export const EnhancedEditor = forwardRef<
           onViewDisposed={onViewDisposed}
           syncContentWhenFocused={!persistChanges}
         />
-      </div>
+      </AudioDropTarget>
     );
   },
 );

@@ -1,5 +1,6 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import { Command as CommandPrimitive } from "cmdk";
-import { FileTextIcon, SearchIcon } from "lucide-react";
+import { FileTextIcon, SearchIcon, XIcon } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -10,11 +11,10 @@ import {
 import { createPortal } from "react-dom";
 import { useHotkeys } from "react-hotkeys-hook";
 
-import { Kbd } from "@hypr/ui/components/ui/kbd";
 import { cn } from "@hypr/utils";
 
+import { useSessionSummaries } from "~/session/queries";
 import { useMainContentCenterOffset } from "~/shared/main/content-offset";
-import * as main from "~/store/tinybase/store/main";
 import { useTabs } from "~/store/zustand/tabs";
 
 const MAX_RECENT_DISPLAY = 5;
@@ -86,28 +86,27 @@ export function OpenNoteDialog({
   onOpenChange,
   mainContentCenterOffset = 0,
 }: OpenNoteDialogProps) {
+  const { t } = useLingui();
   const [query, setQuery] = useState("");
   const openCurrent = useTabs((state) => state.openCurrent);
   const recentlyOpenedSessionIds = useTabs(
     (state) => state.recentlyOpenedSessionIds,
   );
 
-  const sessionIds = main.UI.useRowIds("sessions", main.STORE_ID);
-  const store = main.UI.useStore(main.STORE_ID);
+  const sessions = useSessionSummaries();
 
   const sessionsMap = useMemo(() => {
-    if (!store || !sessionIds) return new Map<string, Session>();
-
-    const map = new Map<string, Session>();
-    for (const id of sessionIds) {
-      map.set(id, {
-        id,
-        title: (store.getCell("sessions", id, "title") as string) || "Untitled",
-        createdAt: store.getCell("sessions", id, "created_at") as string,
-      });
-    }
-    return map;
-  }, [sessionIds, store]);
+    return new Map<string, Session>(
+      sessions.map((session) => [
+        session.id,
+        {
+          id: session.id,
+          title: session.title || t`Untitled`,
+          createdAt: session.created_at,
+        },
+      ]),
+    );
+  }, [sessions, t]);
 
   const allSessionsSortedByDate = useMemo(() => {
     return Array.from(sessionsMap.values()).sort((a, b) => {
@@ -190,7 +189,7 @@ export function OpenNoteDialog({
       >
         <div
           className={cn([
-            "border-border/80 bg-background rounded-xl border",
+            "border-border/80 bg-background rounded-2xl border",
             "shadow-[0_25px_50px_-12px_rgba(0,0,0,0.25)]",
             "overflow-hidden",
           ])}
@@ -211,13 +210,14 @@ export function OpenNoteDialog({
                 ref={focusInput}
                 value={query}
                 onValueChange={setQuery}
-                placeholder="Find a note..."
+                placeholder={t`Find a note...`}
                 className={cn([
                   "flex-1 bg-transparent text-sm",
                   "placeholder:text-muted-foreground outline-hidden",
                 ])}
               />
               <button
+                aria-label={t`Close`}
                 onClick={() => handleOpenChange(false)}
                 className={cn([
                   "h-5 w-5 rounded-full",
@@ -227,14 +227,14 @@ export function OpenNoteDialog({
                   "transition-colors",
                 ])}
               >
-                ×
+                <XIcon className="h-3 w-3" />
               </button>
             </div>
 
             <CommandPrimitive.List className="max-h-80 overflow-y-auto p-2">
               {!hasAnyResults ? (
                 <CommandPrimitive.Empty className="text-muted-foreground py-6 text-center text-sm">
-                  No notes found.
+                  <Trans>No notes found.</Trans>
                 </CommandPrimitive.Empty>
               ) : (
                 <>
@@ -245,7 +245,7 @@ export function OpenNoteDialog({
                       }
                       heading={
                         <div className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase">
-                          Recent
+                          <Trans>Recent</Trans>
                         </div>
                       }
                     >
@@ -276,7 +276,7 @@ export function OpenNoteDialog({
                             <div className="bg-accent mx-2 h-px" />
                           )}
                           <div className="text-muted-foreground px-2 py-1.5 text-xs font-medium tracking-wider uppercase">
-                            All Notes
+                            <Trans>All Notes</Trans>
                           </div>
                         </div>
                       }
@@ -302,27 +302,6 @@ export function OpenNoteDialog({
                 </>
               )}
             </CommandPrimitive.List>
-
-            <div
-              className={cn([
-                "flex items-center justify-center gap-4 px-4 py-2.5",
-                "border-border/60 border-t",
-                "text-muted-foreground text-xs",
-              ])}
-            >
-              <span className="flex items-center gap-1.5">
-                <Kbd className="text-[10px]">↑↓</Kbd>
-                <span>to navigate</span>
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Kbd className="text-[10px]">↵</Kbd>
-                <span>to open</span>
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Kbd className="text-[10px]">esc</Kbd>
-                <span>to dismiss</span>
-              </span>
-            </div>
           </CommandPrimitive>
         </div>
       </div>

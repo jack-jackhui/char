@@ -5,18 +5,16 @@ use bytes::Bytes;
 use ractor::{ActorProcessingErr, ActorRef};
 
 use owhisper_client::{
-    AdapterKind, ArgmaxAdapter, AssemblyAIAdapter, DashScopeAdapter, DeepgramAdapter,
-    ElevenLabsAdapter, FireworksAdapter, GladiaAdapter, HyprnoteAdapter, MistralAdapter,
-    RealtimeSttAdapter, SonioxAdapter, hypr_ws_client,
+    AdapterKind, ArgmaxAdapter, AssemblyAIAdapter, CartesiaAdapter, DashScopeAdapter,
+    DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter, GladiaAdapter, HyprnoteAdapter,
+    MistralAdapter, RealtimeSttAdapter, SonioxAdapter, hypr_ws_client,
 };
 use owhisper_interface::stream::Extra;
 use owhisper_interface::{ControlMessage, MixedMessage};
 
 use super::stream::process_stream;
-use super::{
-    ChannelSender, DEVICE_FINGERPRINT_HEADER, ListenerArgs, ListenerMsg, SoniqoAudioMsg,
-    actor_error,
-};
+use super::{ChannelSender, DEVICE_FINGERPRINT_HEADER, ListenerArgs, ListenerMsg, actor_error};
+
 use crate::SessionErrorEvent;
 
 pub(super) async fn spawn_rx_task(
@@ -94,6 +92,7 @@ pub(super) async fn spawn_rx_task(
 
     let result = dispatch_realtime!(adapter_kind, is_dual, args, myself, {
         Argmax => ArgmaxAdapter,
+        Cartesia => CartesiaAdapter,
         Soniox => SonioxAdapter,
         Fireworks => FireworksAdapter,
         Deepgram => DeepgramAdapter,
@@ -138,274 +137,86 @@ async fn spawn_soniqo_rx_task(
     ),
     ActorProcessingErr,
 > {
-    let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let (session_offset_secs, extra) = build_extra(&args);
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<SoniqoAudioMsg>(32);
 
-    let session = tokio::task::spawn_blocking(move || {
-        hypr_transcribe_soniqo::LiveTranscriptionSession::start(model)
-    })
-    .await
-    .map_err(|e| actor_error(format!("soniqo_live_start_join_failed: {e}")))?
-    .map_err(|e| actor_error(format!("soniqo_live_start_failed: {e}")))?;
-
-    let rx_task = tokio::spawn(async move {
-        let mut session = session;
-        let mut mic_buffer = Vec::<f32>::new();
-        let mut spk_buffer = Vec::<f32>::new();
-        let mut mic_cursor = 0.0;
-        let mut spk_cursor = 0.0;
-        let mut interval = tokio::time::interval(Duration::from_millis(250));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
-        loop {
-            tokio::select! {
-                _ = &mut shutdown_rx => {
-                    break;
-                }
-                maybe_msg = rx.recv() => {
-                    let Some(msg) = maybe_msg else {
-                        break;
-                    };
-
-                    match msg {
-                        SoniqoAudioMsg::Single(source, audio) => {
-                            match source {
-                                hypr_transcribe_soniqo::TranscriptSource::Microphone => {
-                                    mic_buffer.extend(i16_bytes_to_f32(&audio));
-                                }
-                                hypr_transcribe_soniqo::TranscriptSource::System => {
-                                    spk_buffer.extend(i16_bytes_to_f32(&audio));
-                                }
-                            }
-                        }
-                        SoniqoAudioMsg::Dual(mic, spk) => {
-                            mic_buffer.extend(i16_bytes_to_f32(&mic));
-                            spk_buffer.extend(i16_bytes_to_f32(&spk));
-                        }
-                    }
-                }
-                _ = interval.tick() => {
-                    if !mic_buffer.is_empty() {
-                        let samples = std::mem::take(&mut mic_buffer);
-                        let duration = samples.len() as f64 / super::super::SAMPLE_RATE as f64;
-                        let start = mic_cursor;
-                        mic_cursor += duration;
-
-                        match flush_soniqo_source(
-                            session,
-                            model,
-                            hypr_transcribe_soniqo::TranscriptSource::Microphone,
-                            samples,
-                            start,
-                            duration,
-                            myself.clone(),
-                            session_offset_secs,
-                            extra.clone(),
-                        )
-                        .await
-                        {
-                            Ok(next_session) => session = next_session,
-                            Err(error) => {
-                                let _ = myself.cast(ListenerMsg::StreamError(error));
-                                return;
-                            }
-                        }
-                    }
-
-                    if !spk_buffer.is_empty() {
-                        let samples = std::mem::take(&mut spk_buffer);
-                        let duration = samples.len() as f64 / super::super::SAMPLE_RATE as f64;
-                        let start = spk_cursor;
-                        spk_cursor += duration;
-
-                        match flush_soniqo_source(
-                            session,
-                            model,
-                            hypr_transcribe_soniqo::TranscriptSource::System,
-                            samples,
-                            start,
-                            duration,
-                            myself.clone(),
-                            session_offset_secs,
-                            extra.clone(),
-                        )
-                        .await
-                        {
-                            Ok(next_session) => session = next_session,
-                            Err(error) => {
-                                let _ = myself.cast(ListenerMsg::StreamError(error));
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if !mic_buffer.is_empty() {
-            let samples = std::mem::take(&mut mic_buffer);
-            let duration = samples.len() as f64 / super::super::SAMPLE_RATE as f64;
-            let start = mic_cursor;
-            mic_cursor += duration;
-            match flush_soniqo_source(
-                session,
-                model,
-                hypr_transcribe_soniqo::TranscriptSource::Microphone,
-                samples,
-                start,
-                duration,
-                myself.clone(),
-                session_offset_secs,
-                extra.clone(),
-            )
-            .await
-            {
-                Ok(next_session) => session = next_session,
-                Err(error) => {
-                    tracing::warn!(%error, "soniqo_final_mic_flush_failed");
-                    return;
-                }
-            }
-        }
-
-        if !spk_buffer.is_empty() {
-            let samples = std::mem::take(&mut spk_buffer);
-            let duration = samples.len() as f64 / super::super::SAMPLE_RATE as f64;
-            let start = spk_cursor;
-            spk_cursor += duration;
-            match flush_soniqo_source(
-                session,
-                model,
-                hypr_transcribe_soniqo::TranscriptSource::System,
-                samples,
-                start,
-                duration,
-                myself.clone(),
-                session_offset_secs,
-                extra.clone(),
-            )
-            .await
-            {
-                Ok(next_session) => session = next_session,
-                Err(error) => {
-                    tracing::warn!(%error, "soniqo_final_system_flush_failed");
-                    return;
-                }
-            }
-        }
-
-        match finalize_soniqo_source(
-            session,
-            model,
-            hypr_transcribe_soniqo::TranscriptSource::Microphone,
-            mic_cursor,
-            myself.clone(),
-            session_offset_secs,
-            extra.clone(),
-        )
-        .await
-        {
-            Ok(next_session) => session = next_session,
+    if matches!(args.mode, crate::actors::ChannelMode::MicAndSpeaker) {
+        let (tx, rx) =
+            tokio::sync::mpsc::channel::<MixedMessage<(Bytes, Bytes), ControlMessage>>(32);
+        let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+        let client = owhisper_client::LocalSoniqoLiveClient::new(model);
+        let (listen_stream, handle) = match client.from_realtime_audio_dual(outbound).await {
+            Ok(result) => result,
             Err(error) => {
-                tracing::warn!(%error, "soniqo_final_mic_finalize_failed");
-                return;
+                tracing::error!(
+                    hyprnote.session.id = %args.session_id,
+                    error.message = ?error,
+                    "soniqo_live_start_failed(dual)"
+                );
+                args.runtime.emit_error(SessionErrorEvent::ConnectionError {
+                    session_id: args.session_id.clone(),
+                    error: format!("soniqo_live_start_failed: {error}"),
+                });
+                return Err(actor_error(format!("soniqo_live_start_failed: {error}")));
             }
-        }
+        };
 
-        match finalize_soniqo_source(
-            session,
-            model,
-            hypr_transcribe_soniqo::TranscriptSource::System,
-            spk_cursor,
-            myself,
-            session_offset_secs,
-            extra,
-        )
-        .await
-        {
-            Ok(next_session) => session = next_session,
-            Err(error) => {
-                tracing::warn!(%error, "soniqo_final_system_finalize_failed");
-                return;
-            }
-        }
+        let rx_task = tokio::spawn(async move {
+            futures_util::pin_mut!(listen_stream);
+            process_stream(
+                listen_stream,
+                handle,
+                myself,
+                shutdown_rx,
+                session_offset_secs,
+                extra,
+            )
+            .await;
+        });
 
-        let _ = tokio::task::spawn_blocking(move || session.stop()).await;
-    });
+        Ok((ChannelSender::Dual(tx), rx_task, shutdown_tx))
+    } else {
+        let source = if matches!(args.mode, crate::actors::ChannelMode::SpeakerOnly) {
+            hypr_transcribe_soniqo::TranscriptSource::System
+        } else {
+            hypr_transcribe_soniqo::TranscriptSource::Microphone
+        };
 
-    Ok((ChannelSender::Soniqo(tx), rx_task, shutdown_tx))
-}
+        let (tx, rx) = tokio::sync::mpsc::channel::<MixedMessage<Bytes, ControlMessage>>(32);
+        let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+        let client = owhisper_client::LocalSoniqoLiveClient::new(model);
+        let (listen_stream, handle) =
+            match client.from_realtime_audio_single(outbound, source).await {
+                Ok(result) => result,
+                Err(error) => {
+                    tracing::error!(
+                        hyprnote.session.id = %args.session_id,
+                        error.message = ?error,
+                        "soniqo_live_start_failed(single)"
+                    );
+                    args.runtime.emit_error(SessionErrorEvent::ConnectionError {
+                        session_id: args.session_id.clone(),
+                        error: format!("soniqo_live_start_failed: {error}"),
+                    });
+                    return Err(actor_error(format!("soniqo_live_start_failed: {error}")));
+                }
+            };
 
-async fn flush_soniqo_source(
-    session: hypr_transcribe_soniqo::LiveTranscriptionSession,
-    model: hypr_transcribe_soniqo::SoniqoModel,
-    source: hypr_transcribe_soniqo::TranscriptSource,
-    samples: Vec<f32>,
-    start: f64,
-    duration: f64,
-    myself: ActorRef<ListenerMsg>,
-    session_offset_secs: f64,
-    extra: Extra,
-) -> Result<hypr_transcribe_soniqo::LiveTranscriptionSession, String> {
-    let joined = tokio::task::spawn_blocking(move || {
-        let mut session = session;
-        let result = session.append(source, &samples);
-        (session, result)
-    })
-    .await
-    .map_err(|e| format!("soniqo_live_append_join_failed: {e}"))?;
+        let rx_task = tokio::spawn(async move {
+            futures_util::pin_mut!(listen_stream);
+            process_stream(
+                listen_stream,
+                handle,
+                myself,
+                shutdown_rx,
+                session_offset_secs,
+                extra,
+            )
+            .await;
+        });
 
-    let (session, partials) = joined;
-    let partials = partials.map_err(|e| format!("soniqo_live_append_failed: {e}"))?;
-
-    for partial in partials {
-        let mut response = partial.into_stream_response(model, start, duration);
-        response.apply_offset(session_offset_secs);
-        response.set_extra(&extra);
-
-        let _ = myself.cast(ListenerMsg::StreamResponse(response));
+        Ok((ChannelSender::Single(tx), rx_task, shutdown_tx))
     }
-
-    Ok(session)
-}
-
-async fn finalize_soniqo_source(
-    session: hypr_transcribe_soniqo::LiveTranscriptionSession,
-    model: hypr_transcribe_soniqo::SoniqoModel,
-    source: hypr_transcribe_soniqo::TranscriptSource,
-    start: f64,
-    myself: ActorRef<ListenerMsg>,
-    session_offset_secs: f64,
-    extra: Extra,
-) -> Result<hypr_transcribe_soniqo::LiveTranscriptionSession, String> {
-    let joined = tokio::task::spawn_blocking(move || {
-        let mut session = session;
-        let result = session.finalize(source);
-        (session, result)
-    })
-    .await
-    .map_err(|e| format!("soniqo_live_finalize_join_failed: {e}"))?;
-
-    let (session, partials) = joined;
-    let partials = partials.map_err(|e| format!("soniqo_live_finalize_failed: {e}"))?;
-
-    for partial in partials {
-        let mut response = partial.into_stream_response(model, start, 0.05);
-        response.apply_offset(session_offset_secs);
-        response.set_extra(&extra);
-
-        let _ = myself.cast(ListenerMsg::StreamResponse(response));
-    }
-
-    Ok(session)
-}
-
-fn i16_bytes_to_f32(bytes: &Bytes) -> Vec<f32> {
-    bytes
-        .chunks_exact(2)
-        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / i16::MAX as f32)
-        .collect()
 }
 
 fn build_listen_params(args: &ListenerArgs) -> owhisper_interface::ListenParams {

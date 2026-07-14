@@ -3,45 +3,34 @@ import SwiftUI
 enum DevtoolsPanelLayout {
   static let containerWidth: CGFloat = 300
   static let containerHeight: CGFloat = 560
-  static let collapsedHeight: CGFloat = 44
   static let screenMargin: CGFloat = 14
 }
 
 struct DevtoolsPanelView: View {
-  @State private var toastPreview = DevtoolsToastPreview.languageModel
-  @State private var isCollapsed = false
+  private let onClose: () -> Void
 
-  private let onCollapseChange: (Bool) -> Void
-
-  init(onCollapseChange: @escaping (Bool) -> Void = { _ in }) {
-    self.onCollapseChange = onCollapseChange
+  init(onClose: @escaping () -> Void = {}) {
+    self.onClose = onClose
   }
 
   var body: some View {
     VStack(spacing: 0) {
       header
-      if !isCollapsed {
-        Divider()
-        ScrollView(showsIndicators: false) {
-          VStack(spacing: 10) {
-            navigationSection
-            meetingNotesSection
-            toastsSection
-            otaSection
-            notificationsSection
-            billingSection
-            countdownSection
-            errorSection
-          }
-          .padding(10)
+      Divider()
+      ScrollView(showsIndicators: false) {
+        VStack(spacing: 10) {
+          navigationSection
+          toastsSection
+          otaSection
+          notificationsSection
+          billingSection
+          countdownSection
+          errorSection
         }
+        .padding(10)
       }
     }
-    .frame(
-      width: DevtoolsPanelLayout.containerWidth,
-      height: isCollapsed
-        ? DevtoolsPanelLayout.collapsedHeight : DevtoolsPanelLayout.containerHeight
-    )
+    .frame(width: DevtoolsPanelLayout.containerWidth, height: DevtoolsPanelLayout.containerHeight)
     .background(
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .fill(Color(nsColor: .windowBackgroundColor).opacity(0.96))
@@ -50,7 +39,6 @@ struct DevtoolsPanelView: View {
       RoundedRectangle(cornerRadius: 12, style: .continuous)
         .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
     )
-    .shadow(color: Color.black.opacity(0.20), radius: 18, y: 8)
   }
 
   private var header: some View {
@@ -60,13 +48,9 @@ struct DevtoolsPanelView: View {
         .foregroundStyle(.primary)
       Spacer()
       Button {
-        let nextIsCollapsed = !isCollapsed
-        withAnimation(.easeInOut(duration: 0.16)) {
-          isCollapsed = nextIsCollapsed
-        }
-        onCollapseChange(nextIsCollapsed)
+        onClose()
       } label: {
-        Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+        Image(systemName: "xmark")
           .font(.system(size: 11, weight: .bold))
           .foregroundStyle(.secondary)
           .frame(width: 24, height: 22)
@@ -77,7 +61,7 @@ struct DevtoolsPanelView: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(isCollapsed ? "Expand devtools" : "Collapse devtools")
+      .accessibilityLabel("Close devtools")
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
@@ -89,9 +73,6 @@ struct DevtoolsPanelView: View {
       DevtoolsActionButton("Onboarding") {
         RustBridge.devtoolsPanelAction("navigation:onboarding")
       }
-      DevtoolsActionButton("Empty Tab") {
-        RustBridge.devtoolsPanelAction("navigation:empty")
-      }
       DevtoolsActionButton("Instruction: sign-in") {
         RustBridge.devtoolsPanelAction("instruction:sign-in")
       }
@@ -101,63 +82,19 @@ struct DevtoolsPanelView: View {
       DevtoolsActionButton("Instruction: integration") {
         RustBridge.devtoolsPanelAction("instruction:integration")
       }
-      DevtoolsActionButton("Changelog") {
-        RustBridge.devtoolsPanelAction("navigation:changelog")
-      }
     }
   }
 
   private var toastsSection: some View {
     DevtoolsSection(title: "TOASTS") {
-      Menu {
-        ForEach(DevtoolsToastPreview.allCases, id: \.self) { preview in
-          Button(preview.label) {
-            toastPreview = preview
-            showToastPreview(preview)
-          }
+      ForEach(DevtoolsToastPreview.allCases, id: \.self) { preview in
+        DevtoolsActionButton(preview.label) {
+          showToastPreview(preview)
         }
-      } label: {
-        HStack {
-          Text(toastPreview.label)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-          Spacer()
-          Image(systemName: "chevron.up.chevron.down")
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-          RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(Color.white.opacity(0.70))
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
-        )
-      }
-      .menuStyle(.borderlessButton)
-
-      DevtoolsActionButton("Show in App") {
-        showToastPreview(toastPreview)
       }
 
-      DevtoolsActionButton("Clear Preview") {
-        RustBridge.devtoolsPanelAction("toasts:preview:clear")
-      }
-
-      DevtoolsActionButton("Reset Dismissed") {
-        RustBridge.devtoolsPanelAction("toasts:reset-dismissed")
-      }
-    }
-  }
-
-  private var meetingNotesSection: some View {
-    DevtoolsSection(title: "NOTES") {
-      DevtoolsActionButton("Populate Recurring") {
-        RustBridge.devtoolsPanelAction("notes:populate-recurring")
+      DevtoolsActionButton("Clear All Toasts", role: .destructive) {
+        RustBridge.devtoolsPanelAction("toasts:clear")
       }
     }
   }
@@ -179,7 +116,7 @@ struct DevtoolsPanelView: View {
       DevtoolsActionButton("Batch Done") {
         RustBridge.devtoolsPanelAction("notifications:batch-done")
       }
-      DevtoolsActionButton("Clear") {
+      DevtoolsActionButton("Clear", role: .destructive) {
         RustBridge.devtoolsPanelAction("notifications:clear")
       }
     }
@@ -199,7 +136,7 @@ struct DevtoolsPanelView: View {
       DevtoolsActionButton("Failed") {
         RustBridge.devtoolsPanelAction("ota:failed")
       }
-      DevtoolsActionButton("Clear") {
+      DevtoolsActionButton("Clear", role: .destructive) {
         RustBridge.devtoolsPanelAction("ota:clear")
       }
     }
@@ -218,20 +155,17 @@ struct DevtoolsPanelView: View {
 
   private var countdownSection: some View {
     DevtoolsSection(title: "COUNTDOWN") {
-      DevtoolsActionButton("+Note 20s") {
-        RustBridge.devtoolsPanelAction("countdown:note-20")
-      }
-      DevtoolsActionButton("+Note 60s") {
+      DevtoolsActionButton("Note 1m") {
         RustBridge.devtoolsPanelAction("countdown:note-60")
       }
-      DevtoolsActionButton("+Note 5m") {
-        RustBridge.devtoolsPanelAction("countdown:note-290")
+      DevtoolsActionButton("Note 5m") {
+        RustBridge.devtoolsPanelAction("countdown:note-300")
       }
-      DevtoolsActionButton("+Zoom 20s") {
-        RustBridge.devtoolsPanelAction("countdown:zoom-20")
-      }
-      DevtoolsActionButton("+Zoom 60s") {
+      DevtoolsActionButton("Zoom 1m") {
         RustBridge.devtoolsPanelAction("countdown:zoom-60")
+      }
+      DevtoolsActionButton("Zoom 5m") {
+        RustBridge.devtoolsPanelAction("countdown:zoom-300")
       }
     }
   }

@@ -12,9 +12,9 @@ import {
 import { useBillingAccess } from "~/auth/billing";
 import { TrialEndedDialog } from "~/billing/trial-ended-dialog";
 import { TrialStartedDialog } from "~/billing/trial-started-dialog";
-import { getLatestVersion } from "~/changelog";
-import { useDevtoolsStore, useDevtoolsUserId } from "~/devtools-panel/hooks";
-import { populateRecurringMeetingNotes } from "~/devtools-panel/recurring-notes";
+import { executeTransaction } from "~/db";
+import { useDevtoolsUserId } from "~/devtools-panel/hooks";
+import { createSession, updateSession } from "~/session/queries";
 import { useMountEffect } from "~/shared/hooks/useMountEffect";
 import {
   type DevtoolsOtaPreviewStatus,
@@ -27,21 +27,21 @@ import {
 import { showBatchCompletedNotification } from "~/store/zustand/listener/general-batch";
 import { listenerStore } from "~/store/zustand/listener/instance";
 import { useTabs } from "~/store/zustand/tabs";
-import { createAutoStopEndedNotificationKey } from "~/stt/auto-stop-notification";
+import {
+  AUTO_STOP_CONFIRM_TIMEOUT_SECONDS,
+  createAutoStopEndedNotificationKey,
+} from "~/stt/auto-stop-notification";
 import { commands } from "~/types/tauri.gen";
 
 const canResolveDevtoolsPanel = import.meta.env.MODE !== "test";
 
 type DevtoolsPanelAction =
   | "navigation:onboarding"
-  | "navigation:empty"
-  | "navigation:changelog"
   | "instruction:sign-in"
   | "instruction:billing"
   | "instruction:integration"
   | `toasts:preview:${DevtoolsToastPreview}`
-  | "toasts:preview:clear"
-  | "toasts:reset-dismissed"
+  | "toasts:clear"
   | "ota:available"
   | "ota:downloading"
   | "ota:ready"
@@ -55,12 +55,12 @@ type DevtoolsPanelAction =
   | "notifications:clear"
   | "billing:trial-started"
   | "billing:trial-ended"
-  | "notes:populate-recurring"
-  | "countdown:note-20"
   | "countdown:note-60"
-  | "countdown:note-290"
-  | "countdown:zoom-20"
+  | "countdown:note-300"
   | "countdown:zoom-60"
+  | "countdown:zoom-300"
+  | "panel:opened"
+  | "panel:closed"
   | "error:trigger";
 
 export function DevtoolsFloatingPanelHost() {
@@ -106,8 +106,6 @@ function DevtoolsFloatingPanelSync() {
     let cancelled = false;
     let unlistenAction: (() => void) | undefined;
 
-    void showDevtoolsPanel();
-
     windowsEvents.devtoolsPanelAction
       .listen(({ payload }) => {
         actionHandlerRef.current(payload.action);
@@ -137,7 +135,6 @@ function DevtoolsFloatingPanelSync() {
 
 function useDevtoolsPanelActions() {
   const openNew = useTabs((s) => s.openNew);
-  const store = useDevtoolsStore();
   const user_id = useDevtoolsUserId();
   const { trialDaysRemaining, upgradeToPro } = useBillingAccess();
   const showToastPreview = useDevtoolsToastPreview(
@@ -156,24 +153,10 @@ function useDevtoolsPanelActions() {
     await windowsCommands.windowShow({ type: "main" });
   }, []);
 
-  const isClassicMain =
-    typeof window !== "undefined" &&
-    (window.location.pathname === "/app/main" ||
-      window.location.pathname.startsWith("/app/main/"));
-
   const showOnboarding = useCallback(async () => {
     await showMainWindow();
     openNew({ type: "onboarding" });
   }, [openNew, showMainWindow]);
-
-  const showEmptyTab = useCallback(async () => {
-    if (!isClassicMain) {
-      return;
-    }
-
-    await showMainWindow();
-    openNew({ type: "empty" });
-  }, [isClassicMain, openNew, showMainWindow]);
 
   const showInstruction = useCallback((type: string) => {
     void openUrlWithInstruction(
@@ -182,18 +165,6 @@ function useDevtoolsPanelActions() {
       async () => ({ status: "ok" as const }),
     );
   }, []);
-
-  const showChangelog = useCallback(() => {
-    const latestVersion = getLatestVersion();
-    if (!latestVersion) {
-      return;
-    }
-
-    openNew({
-      type: "changelog",
-      state: { current: latestVersion, previous: null },
-    });
-  }, [openNew]);
 
   const showToastPreviewInMainWindow = useCallback(
     async (preview: DevtoolsToastPreview) => {
@@ -211,45 +182,53 @@ function useDevtoolsPanelActions() {
     [showMainWindow, showOtaPreview],
   );
 
-  const populateRecurringNotes = useCallback(async () => {
-    if (!store) {
-      return;
+  const clearNotifications = useCallback(async () => {
+    try {
+      await notificationCommands.clearNotifications();
+    } catch (error) {
+      console.error("[devtools] failed to clear notifications", error);
     }
-
-    const sessionId = populateRecurringMeetingNotes({ store, userId: user_id });
-    await showMainWindow();
-    openNew({ type: "sessions", id: sessionId });
-  }, [openNew, showMainWindow, store, user_id]);
+  }, []);
 
   const showCalendarNotification = useCallback(async () => {
     const eventId = `devtool-event-${crypto.randomUUID()}`;
     const startedAt = new Date(Date.now() + 5 * 60 * 1000);
     const endedAt = new Date(startedAt.getTime() + 30 * 60 * 1000);
+    const now = new Date().toISOString();
 
-    store?.setRow("events", eventId, {
-      user_id: user_id ?? "",
-      created_at: new Date().toISOString(),
-      tracking_id_event: eventId,
-      calendar_id: "devtool-calendar",
-      title: "Devtool design sync",
-      started_at: startedAt.toISOString(),
-      ended_at: endedAt.toISOString(),
-      location: "Conference Room",
-      meeting_link: "https://zoom.us/j/1234567890",
-      description: "Notification test event",
-      note: "",
-      recurrence_series_id: "",
-      has_recurrence_rules: false,
-      is_all_day: false,
-      provider: "google",
-      participants_json: JSON.stringify([
-        {
-          name: "Ada Lovelace",
-          email: "ada@example.com",
-          status: "accepted",
-        },
-      ]),
-    });
+    await executeTransaction([
+      {
+        sql: `
+          INSERT INTO events (
+            id, tracking_id_event, calendar_id, title, started_at, ended_at,
+            location, meeting_link, description, note, recurrence_series_id,
+            has_recurrence_rules, is_all_day, provider, participants_json,
+            created_at, updated_at, deleted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, 0, ?, ?, ?, ?, NULL)
+        `,
+        params: [
+          eventId,
+          eventId,
+          "devtool-calendar",
+          "Devtool design sync",
+          startedAt.toISOString(),
+          endedAt.toISOString(),
+          "Conference Room",
+          "https://zoom.us/j/1234567890",
+          "Notification test event",
+          "google",
+          JSON.stringify([
+            {
+              name: "Ada Lovelace",
+              email: "ada@example.com",
+              status: "accepted",
+            },
+          ]),
+          now,
+          now,
+        ],
+      },
+    ]);
 
     await notificationCommands.showNotification({
       key: `devtool-calendar-${eventId}`,
@@ -270,13 +249,13 @@ function useDevtoolsPanelActions() {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         location: "Conference Room",
       },
-      action_label: "Open notes",
+      action_label: "Open Anarlog",
       action_variant: null,
       options: null,
       footer: null,
       icon: null,
     });
-  }, [store, user_id]);
+  }, []);
 
   const showMicDetectedNotification = useCallback(async () => {
     await notificationCommands.showNotification({
@@ -304,21 +283,21 @@ function useDevtoolsPanelActions() {
   const showMicOptionsNotification = useCallback(async () => {
     await notificationCommands.showNotification({
       key: `devtool-mic-options-${crypto.randomUUID()}`,
-      title: "Are you in a meeting?",
+      title: "Are you in Design sync right now?",
       message: "",
       timeout: { secs: 15, nanos: 0 },
       source: {
         type: "mic_detected",
         app_names: ["Zoom", "Google Chrome"],
         app_ids: ["us.zoom.xos", "com.google.Chrome"],
-        event_ids: [],
+        event_ids: ["devtool-event-1"],
       },
       start_time: null,
       participants: null,
       event_details: null,
-      action_label: null,
+      action_label: "Yes",
       action_variant: null,
-      options: ["Design sync", "Customer call"],
+      options: null,
       footer: {
         text: "Ignore Zoom and Chrome?",
         actionLabel: "Yes",
@@ -336,14 +315,13 @@ function useDevtoolsPanelActions() {
     await notificationCommands.showNotification({
       key: createAutoStopEndedNotificationKey(sessionId),
       title: "Did your meeting end?",
-      message:
-        "Google Chrome stopped using the microphone before the scheduled end time.",
-      timeout: { secs: 60, nanos: 0 },
+      message: `Anarlog will stop listening in ${AUTO_STOP_CONFIRM_TIMEOUT_SECONDS} seconds.`,
+      timeout: { secs: AUTO_STOP_CONFIRM_TIMEOUT_SECONDS, nanos: 0 },
       source: null,
       start_time: null,
       participants: null,
       event_details: null,
-      action_label: "Stop meeting",
+      action_label: "Stop",
       action_variant: "destructive",
       options: null,
       footer: null,
@@ -352,12 +330,11 @@ function useDevtoolsPanelActions() {
   }, []);
 
   const createWithCountdown = useCallback(
-    (seconds: number, meetingLink?: string) => {
-      if (!store) {
+    async (seconds: number, meetingLink?: string) => {
+      if (!user_id) {
         return;
       }
 
-      const sessionId = crypto.randomUUID();
       const started_at = new Date(Date.now() + seconds * 1000).toISOString();
       const event_json = JSON.stringify({
         tracking_id: "devtool-test",
@@ -372,16 +349,18 @@ function useDevtoolsPanelActions() {
         ...(meetingLink ? { meeting_link: meetingLink } : {}),
       });
 
-      store.setRow("sessions", sessionId, {
-        user_id: user_id ?? "",
+      const sessionId = await createSession(
+        meetingLink ? "Countdown Test (Zoom)" : "Countdown Test",
+        user_id,
+      );
+      await updateSession(sessionId, {
         created_at: new Date().toISOString(),
-        title: meetingLink ? "Countdown Test (Zoom)" : "Countdown Test",
         event_json,
       });
 
       openNew({ type: "sessions", id: sessionId });
     },
-    [openNew, store, user_id],
+    [openNew, user_id],
   );
 
   const handleAction = useCallback(
@@ -389,12 +368,6 @@ function useDevtoolsPanelActions() {
       switch (action as DevtoolsPanelAction) {
         case "navigation:onboarding":
           void showOnboarding();
-          return;
-        case "navigation:empty":
-          void showEmptyTab();
-          return;
-        case "navigation:changelog":
-          showChangelog();
           return;
         case "instruction:sign-in":
           showInstruction("sign-in");
@@ -420,11 +393,8 @@ function useDevtoolsPanelActions() {
         case "toasts:preview:pro":
           void showToastPreviewInMainWindow("pro");
           return;
-        case "toasts:preview:clear":
+        case "toasts:clear":
           clearToastPreview();
-          return;
-        case "toasts:reset-dismissed":
-          void commands.setDismissedToasts([]);
           return;
         case "ota:available":
           void showOtaPreviewInMainWindow("available");
@@ -457,7 +427,7 @@ function useDevtoolsPanelActions() {
           void showBatchCompletedNotification("devtool", { force: true });
           return;
         case "notifications:clear":
-          void notificationCommands.clearNotifications();
+          void clearNotifications();
           return;
         case "billing:trial-started":
           setTrialStartedOpen(true);
@@ -465,23 +435,20 @@ function useDevtoolsPanelActions() {
         case "billing:trial-ended":
           setTrialEndedOpen(true);
           return;
-        case "notes:populate-recurring":
-          void populateRecurringNotes();
-          return;
-        case "countdown:note-20":
-          createWithCountdown(20);
-          return;
         case "countdown:note-60":
-          createWithCountdown(60);
+          void createWithCountdown(60);
           return;
-        case "countdown:note-290":
-          createWithCountdown(290);
-          return;
-        case "countdown:zoom-20":
-          createWithCountdown(20, "https://zoom.us/j/1234567890");
+        case "countdown:note-300":
+          void createWithCountdown(300);
           return;
         case "countdown:zoom-60":
-          createWithCountdown(60, "https://zoom.us/j/1234567890");
+          void createWithCountdown(60, "https://zoom.us/j/1234567890");
+          return;
+        case "countdown:zoom-300":
+          void createWithCountdown(300, "https://zoom.us/j/1234567890");
+          return;
+        case "panel:opened":
+        case "panel:closed":
           return;
         case "error:trigger":
           setShouldThrow(true);
@@ -492,15 +459,13 @@ function useDevtoolsPanelActions() {
     },
     [
       createWithCountdown,
+      clearNotifications,
       showAutoStopNotification,
       showCalendarNotification,
-      showChangelog,
-      showEmptyTab,
       showInstruction,
       showMicDetectedNotification,
       showMicOptionsNotification,
       showOnboarding,
-      populateRecurringNotes,
       showToastPreviewInMainWindow,
       showOtaPreviewInMainWindow,
       clearToastPreview,
@@ -515,6 +480,7 @@ function useDevtoolsPanelActions() {
           open={trialStartedOpen}
           onOpenChange={setTrialStartedOpen}
           trialDaysRemaining={trialDaysRemaining}
+          hasPaymentMethod={false}
         />
         <TrialEndedDialog
           open={trialEndedOpen}
@@ -526,13 +492,6 @@ function useDevtoolsPanelActions() {
     handleAction,
     shouldThrow,
   };
-}
-
-async function showDevtoolsPanel() {
-  const result = await windowsCommands.devtoolsPanelShow();
-  if (result.status === "error") {
-    console.error("Failed to show Devtools panel:", result.error);
-  }
 }
 
 async function hideDevtoolsPanel() {

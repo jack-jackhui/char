@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { useSessionEvent } from "~/store/tinybase/hooks";
+import { useSessionEvent } from "~/session/hooks/useSessionEvent";
 
 const FIVE_MINUTES = 5 * 60 * 1000;
 
@@ -49,11 +49,7 @@ export function useEventCountdown(
       const totalSeconds = Math.floor(diff / 1000);
       const mins = Math.floor(totalSeconds / 60);
       const secs = totalSeconds % 60;
-      setLabel(
-        mins > 0
-          ? `meeting starts in ${mins}m ${secs}s`
-          : `meeting starts in ${secs}s`,
-      );
+      setLabel(mins > 0 ? `starts in ${mins}m ${secs}s` : `starts in ${secs}s`);
     };
 
     update();

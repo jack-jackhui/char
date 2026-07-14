@@ -3,7 +3,6 @@ import { cn } from "@hypr/utils";
 import {
   SettingsAccount,
   SettingsApp,
-  SettingsData,
   SettingsNotifications,
   SettingsPermissions,
 } from "./general";
@@ -11,7 +10,8 @@ import { SettingsTodo } from "./todo";
 
 import { LLM } from "~/settings/ai/llm";
 import { STT } from "~/settings/ai/stt";
-import { StandardTabWrapper } from "~/shared/main";
+import { SettingsPersonalization } from "~/settings/personalization";
+import { StandardContentWrapper } from "~/shared/main";
 import { type Tab } from "~/store/zustand/tabs";
 
 export function TabContentSettings({
@@ -20,14 +20,15 @@ export function TabContentSettings({
   tab: Extract<Tab, { type: "settings" }>;
 }) {
   return (
-    <StandardTabWrapper>
+    <StandardContentWrapper>
       <SettingsView tab={tab} />
-    </StandardTabWrapper>
+    </StandardContentWrapper>
   );
 }
 
 function SettingsView({ tab }: { tab: Extract<Tab, { type: "settings" }> }) {
-  const activeTab = tab.state.tab ?? "app";
+  const requestedTab = tab.state.tab as string | undefined;
+  const activeTab = requestedTab === "data" ? "app" : (tab.state.tab ?? "app");
 
   const renderContent = () => {
     switch (activeTab) {
@@ -35,18 +36,20 @@ function SettingsView({ tab }: { tab: Extract<Tab, { type: "settings" }> }) {
         return <SettingsAccount />;
       case "app":
         return <SettingsApp />;
-      case "data":
-        return <SettingsData />;
       case "notifications":
         return <SettingsNotifications />;
       case "permissions":
         return <SettingsPermissions />;
+      case "personalization":
+        return <SettingsPersonalization />;
       case "transcription":
         return <STT />;
       case "intelligence":
         return <LLM />;
       case "todo":
         return <SettingsTodo />;
+      default:
+        return <SettingsApp />;
     }
   };
 

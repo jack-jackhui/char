@@ -4,20 +4,33 @@ import React, { useEffect, useRef } from "react";
 
 import { commands as fsSyncCommands } from "@hypr/plugin-fs-sync";
 
-import { useSessionBottomAccessory } from "./components/bottom-accessory";
-import { CaretPositionProvider } from "./components/caret-position-context";
 import { FloatingActionButton } from "./components/floating";
-import { NoteInput, type NoteInputHandle } from "./components/note-input";
+import {
+  NoteInput,
+  shouldShowTranscriptTabSpinner,
+  type NoteInputHandle,
+} from "./components/note-input";
+import {
+  createEditorTabs,
+  Header as NoteInputHeader,
+} from "./components/note-input/header";
 import { SearchProvider } from "./components/note-input/search/context";
 import { OuterHeader } from "./components/outer-header";
 import { SessionSurface } from "./components/session-surface";
-import { useCurrentNoteTab, useHasTranscript } from "./components/shared";
-import { TitleInput, type TitleInputHandle } from "./components/title-input";
-import { getNextFloatingButtonHidden } from "./floating-scroll-state";
+import {
+  computeCurrentNoteTab,
+  getCanShowTranscript,
+  useHasTranscript,
+} from "./components/shared";
 import { useAutoEnhance } from "./hooks/useAutoEnhance";
+import {
+  useEnhancedNotes,
+  useEnsureDefaultSummaryFromState,
+} from "./hooks/useEnhancedNotes";
+import { shouldShowSessionTopAudioPlayer } from "./top-audio-player";
 
 import * as AudioPlayer from "~/audio-player";
-import * as main from "~/store/tinybase/store/main";
+import { useSession } from "~/session/queries";
 import { type Tab, useTabs } from "~/store/zustand/tabs";
 import { useListener } from "~/stt/contexts";
 import { consumePendingUpload } from "~/stt/pending-upload";
@@ -26,11 +39,52 @@ import { useSTTConnection } from "~/stt/useSTTConnection";
 import { useUploadFile } from "~/stt/useUploadFile";
 
 export function TabContentNote({
+  standaloneWindow = false,
+  tab,
+}: {
+  standaloneWindow?: boolean;
+  tab: Extract<Tab, { type: "sessions" }>;
+}) {
+  const sessionMode = useListener((state) => state.getSessionMode(tab.id));
+  const audioExists = AudioPlayer.useAudioExists(tab.id);
+
+  const audioUrlQuery = useQuery({
+    enabled: sessionMode !== "active" && sessionMode !== "finalizing",
+    queryKey: ["audio", tab.id, "url"],
+    queryFn: () => fsSyncCommands.audioPath(tab.id),
+    select: (result) => {
+      if (result.status === "error") {
+        return null;
+      }
+      return convertFileSrc(result.data);
+    },
+  });
+  const audioUrl = audioUrlQuery.data;
+
+  return (
+    <>
+      {tab.state.autoStart && !standaloneWindow ? (
+        <AutoStartListening tab={tab} />
+      ) : null}
+      <SearchProvider>
+        <AudioPlayer.Provider sessionId={tab.id} url={audioUrl ?? ""}>
+          <TabContentNoteInner
+            tab={tab}
+            standaloneWindow={standaloneWindow}
+            audioUrlReady={Boolean(audioUrl)}
+            audioExists={audioExists}
+          />
+        </AudioPlayer.Provider>
+      </SearchProvider>
+    </>
+  );
+}
+
+function AutoStartListening({
   tab,
 }: {
   tab: Extract<Tab, { type: "sessions" }>;
 }) {
-  const sessionMode = useListener((state) => state.getSessionMode(tab.id));
   const canStartLiveSession = useListener((state) =>
     state.canStartLiveSession(tab.id),
   );
@@ -40,11 +94,6 @@ export function TabContentNote({
   const hasAttemptedAutoStart = useRef(false);
 
   useEffect(() => {
-    if (!tab.state.autoStart) {
-      hasAttemptedAutoStart.current = false;
-      return;
-    }
-
     if (hasAttemptedAutoStart.current) {
       return;
     }
@@ -61,205 +110,165 @@ export function TabContentNote({
     startListening();
     updateSessionTabState(tab, { ...tab.state, autoStart: null });
   }, [
-    tab.id,
+    tab,
     tab.state,
-    tab.state.autoStart,
     canStartLiveSession,
     conn,
     startListening,
     updateSessionTabState,
   ]);
 
-  const audioUrlQuery = useQuery({
-    enabled: sessionMode !== "active" && sessionMode !== "finalizing",
-    queryKey: ["audio", tab.id, "url"],
-    queryFn: () => fsSyncCommands.audioPath(tab.id),
-    select: (result) => {
-      if (result.status === "error") {
-        return null;
-      }
-      return convertFileSrc(result.data);
-    },
-  });
-  const audioUrl = audioUrlQuery.data;
-
-  return (
-    <CaretPositionProvider>
-      <SearchProvider>
-        <AudioPlayer.Provider sessionId={tab.id} url={audioUrl ?? ""}>
-          <TabContentNoteInner
-            tab={tab}
-            audioUrlReady={Boolean(audioUrl)}
-            isAudioUrlLoading={audioUrlQuery.isPending}
-          />
-        </AudioPlayer.Provider>
-      </SearchProvider>
-    </CaretPositionProvider>
-  );
+  return null;
 }
 
 function TabContentNoteInner({
   tab,
+  standaloneWindow,
   audioUrlReady,
-  isAudioUrlLoading,
+  audioExists,
 }: {
   tab: Extract<Tab, { type: "sessions" }>;
+  standaloneWindow: boolean;
   audioUrlReady: boolean;
-  isAudioUrlLoading: boolean;
+  audioExists: boolean;
 }) {
-  const titleInputRef = React.useRef<TitleInputHandle>(null);
   const noteInputRef = React.useRef<NoteInputHandle>(null);
-  const noteScrollRef = React.useRef({
-    viewKey: "",
-    scrollTop: 0,
-  });
-
-  const currentView = useCurrentNoteTab(tab);
-  const currentViewKey =
-    currentView.type === "enhanced"
-      ? `enhanced-${currentView.id}`
-      : currentView.type;
-  const hasTranscript = useHasTranscript(tab.id);
-  const [floatingButtonScrollState, setFloatingButtonScrollState] =
-    React.useState({
-      viewKey: currentViewKey,
-      hidden: false,
-    });
-  const floatingButtonHidden =
-    floatingButtonScrollState.viewKey === currentViewKey &&
-    floatingButtonScrollState.hidden;
 
   const sessionId = tab.id;
-  const { skipReason } = useAutoEnhance(tab);
-  const sessionMode = useListener((state) => state.getSessionMode(sessionId));
-  const { audioExists } = AudioPlayer.useAudioPlayer();
-
-  useAutoFocusTitle({ sessionId, titleInputRef });
   usePendingUpload(sessionId);
 
-  const { bottomAccessory, bottomBorderHandle, bottomAccessoryState } =
-    useSessionBottomAccessory({
-      sessionId,
-      sessionMode,
-      audioExists,
-      audioUrlReady,
-      isAudioLoading: isAudioUrlLoading,
-      hasTranscript,
-    });
-
-  const handleNavigateToTitle = React.useCallback((pixelWidth?: number) => {
-    if (pixelWidth !== undefined) {
-      titleInputRef.current?.focusAtPixelWidth(pixelWidth);
-    } else {
-      titleInputRef.current?.focusAtEnd();
-    }
-  }, []);
-
-  const handleTransferContentToEditor = React.useCallback((content: string) => {
-    noteInputRef.current?.insertAtStartAndFocus(content);
-  }, []);
-
-  const handleFocusEditorAtStart = React.useCallback(() => {
-    noteInputRef.current?.focusAtStart();
-  }, []);
-
-  const handleFocusEditorAtPixelWidth = React.useCallback(
-    (pixelWidth: number) => {
-      noteInputRef.current?.focusAtPixelWidth(pixelWidth);
-    },
-    [],
+  const hasTranscript = useHasTranscript(sessionId);
+  const sessionMode = useListener((state) => state.getSessionMode(sessionId));
+  const batchError = useListener((state) => state.batch[sessionId]?.error);
+  const hasLiveSegments = useListener(
+    (state) =>
+      state.live.sessionId === sessionId && state.liveSegments.length > 0,
   );
+  const canShowTranscript = getCanShowTranscript({
+    audioExists,
+    batchError: Boolean(batchError),
+    hasLiveSegments,
+    hasTranscript,
+    sessionMode,
+  });
+  const enhancedNoteIds = useEnhancedNotes(sessionId);
+  const session = useSession(sessionId);
+  const contentHydrated = session !== null;
+  useEnsureDefaultSummaryFromState({
+    batchError: Boolean(batchError),
+    enabled: contentHydrated,
+    enhancedNoteCount: enhancedNoteIds.length,
+    hasTranscript,
+    sessionId,
+    sessionMode,
+  });
+  const updateSessionTabState = useTabs((state) => state.updateSessionTabState);
 
-  const handleNoteScroll = React.useCallback(
-    (event: React.UIEvent<HTMLDivElement>) => {
-      const scrollTop = event.currentTarget.scrollTop;
-      const scrollHeight = event.currentTarget.scrollHeight;
-      const clientHeight = event.currentTarget.clientHeight;
-      const lastScroll =
-        noteScrollRef.current.viewKey === currentViewKey
-          ? noteScrollRef.current.scrollTop
-          : scrollTop;
-      const delta = scrollTop - lastScroll;
-
-      noteScrollRef.current = {
-        viewKey: currentViewKey,
-        scrollTop,
-      };
-
-      setFloatingButtonScrollState((state) => {
-        const hidden = getNextFloatingButtonHidden({
-          currentHidden:
-            state.viewKey === currentViewKey ? state.hidden : false,
-          delta,
-          scrollTop,
-          scrollHeight,
-          clientHeight,
-        });
-
-        return state.viewKey === currentViewKey && state.hidden === hidden
-          ? state
-          : { viewKey: currentViewKey, hidden };
-      });
-    },
-    [currentViewKey],
+  const { skipReason } = useAutoEnhance(tab);
+  const isTranscribing = shouldShowTranscriptTabSpinner(sessionMode);
+  const isLiveSessionActive = sessionMode === "active";
+  const editorTabs = React.useMemo(
+    () =>
+      createEditorTabs({
+        enhancedNoteIds,
+        canShowTranscript,
+      }),
+    [enhancedNoteIds, canShowTranscript],
   );
+  const currentView = React.useMemo(() => {
+    return computeCurrentNoteTab(
+      tab.state.view ?? null,
+      isLiveSessionActive,
+      enhancedNoteIds,
+      canShowTranscript,
+    );
+  }, [tab.state.view, isLiveSessionActive, enhancedNoteIds, canShowTranscript]);
+  useAutoFocusTitle({ sessionId, noteInputRef });
 
-  const mergeTranscriptSurface =
-    bottomAccessoryState?.expanded === true &&
-    (bottomAccessoryState.mode === "playback" ||
-      bottomAccessoryState.mode === "transcript_only");
-  const canResizeTranscriptSurface =
-    bottomAccessoryState?.mode === "live" ||
-    bottomAccessoryState?.mode === "playback" ||
-    bottomAccessoryState?.mode === "transcript_only";
-  const hasResizableTranscriptSurface =
-    bottomAccessoryState?.mode === "live" ||
-    bottomAccessoryState?.mode === "transcript_only" ||
-    (bottomAccessoryState?.mode === "playback" &&
-      (hasTranscript || sessionMode === "running_batch"));
-  const resizeTranscriptSurface =
-    bottomAccessoryState?.expanded === true &&
-    canResizeTranscriptSurface &&
-    hasResizableTranscriptSurface;
+  const showTopAudioPlayer = shouldShowSessionTopAudioPlayer({
+    audioExists,
+    audioUrlReady,
+    currentView,
+    sessionMode,
+  });
 
+  const handleTabChange = React.useCallback(
+    (view: typeof currentView) => {
+      noteInputRef.current?.prepareForTabChange();
+      updateSessionTabState(tab, { ...tab.state, view });
+    },
+    [tab, updateSessionTabState],
+  );
   return (
-    <SessionSurface
-      header={
-        <OuterHeader
-          sessionId={tab.id}
-          currentView={currentView}
-          title={
-            <TitleInput
-              ref={titleInputRef}
-              tab={tab}
-              onTransferContentToEditor={handleTransferContentToEditor}
-              onFocusEditorAtStart={handleFocusEditorAtStart}
-              onFocusEditorAtPixelWidth={handleFocusEditorAtPixelWidth}
-            />
-          }
-        />
-      }
-      afterBorder={bottomAccessory}
-      afterBorderExpanded={resizeTranscriptSurface}
-      afterBorderFlush={bottomAccessoryState?.mode === "live"}
-      afterBorderResizable={canResizeTranscriptSurface}
-      bottomBorderHandle={bottomBorderHandle}
-      mergeAfterBorder={mergeTranscriptSurface}
-      floatingButton={
-        <FloatingActionButton
-          hidden={floatingButtonHidden}
-          skipReason={skipReason}
-          tab={tab}
-        />
-      }
-    >
-      <NoteInput
-        ref={noteInputRef}
-        tab={tab}
-        onNavigateToTitle={handleNavigateToTitle}
-        onScroll={handleNoteScroll}
-      />
-    </SessionSurface>
+    <>
+      <SessionSurface
+        header={
+          <OuterHeader
+            sessionId={sessionId}
+            currentView={currentView}
+            standaloneWindow={standaloneWindow}
+            title={
+              <NoteInputHeader
+                sessionId={sessionId}
+                editorTabs={editorTabs}
+                currentTab={currentView}
+                handleTabChange={handleTabChange}
+                isTranscribing={isTranscribing}
+              />
+            }
+          />
+        }
+        floatingButton={
+          <FloatingActionButton
+            allowListening={!standaloneWindow}
+            audioExists={audioExists}
+            currentView={currentView}
+            skipReason={skipReason}
+            tab={tab}
+          />
+        }
+      >
+        <div className="flex h-full min-h-0 flex-col">
+          {showTopAudioPlayer ? (
+            <div
+              data-session-top-audio-player
+              className="shrink-0 px-1 pt-1 pb-2"
+            >
+              <div className="border-border/70 bg-card/80 overflow-hidden rounded-[22px] border">
+                <AudioPlayer.Timeline contentClassName="py-1.5 pr-3 pl-1" />
+              </div>
+            </div>
+          ) : null}
+          <div className="min-h-0 flex-1">
+            {session ? (
+              <NoteInput
+                ref={noteInputRef}
+                tab={tab}
+                rawMd={session.raw_md}
+                sessionTitle={session.title}
+                editorTabs={editorTabs}
+                currentTab={currentView}
+                handleTabChange={handleTabChange}
+                sessionMode={sessionMode}
+                hideHeader
+              />
+            ) : (
+              <SessionContentLoading />
+            )}
+          </div>
+        </div>
+      </SessionSurface>
+    </>
+  );
+}
+
+function SessionContentLoading() {
+  return (
+    <div className="flex h-full flex-col gap-3 px-4 py-5">
+      <div className="bg-muted h-5 w-3/5 animate-pulse rounded-md" />
+      <div className="bg-muted/80 h-4 w-4/5 animate-pulse rounded-md" />
+      <div className="bg-muted/70 h-4 w-2/3 animate-pulse rounded-md" />
+    </div>
   );
 }
 
@@ -278,22 +287,20 @@ function usePendingUpload(sessionId: string) {
 
 function useAutoFocusTitle({
   sessionId,
-  titleInputRef,
+  noteInputRef,
 }: {
   sessionId: string;
-  titleInputRef: React.RefObject<TitleInputHandle | null>;
+  noteInputRef: React.RefObject<NoteInputHandle | null>;
 }) {
-  // Prevent re-focusing when the user intentionally leaves the title empty.
-  const didAutoFocus = useRef(false);
-
-  const title = main.UI.useCell("sessions", sessionId, "title", main.STORE_ID);
+  const autoFocusedSessionRef = useRef<string | null>(null);
+  const title = useSession(sessionId)?.title;
 
   useEffect(() => {
-    if (didAutoFocus.current) return;
+    if (autoFocusedSessionRef.current === sessionId) return;
 
     if (!title) {
-      titleInputRef.current?.focus();
-      didAutoFocus.current = true;
+      noteInputRef.current?.focusAtStart();
+      autoFocusedSessionRef.current = sessionId;
     }
   }, [sessionId, title]);
 }

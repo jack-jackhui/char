@@ -1,3 +1,4 @@
+import { Trans } from "@lingui/react/macro";
 import { useCallback, useRef, useState } from "react";
 
 import { cn } from "@hypr/utils";
@@ -5,7 +6,7 @@ import { cn } from "@hypr/utils";
 import { ResourceView } from "./resource-view";
 
 import { ChatCTA } from "~/shared/chat-cta";
-import { StandardTabWrapper } from "~/shared/main";
+import { StandardContentWrapper } from "~/shared/main";
 import { type Tab, type TaskResource } from "~/store/zustand/tabs";
 
 type TaskTab = Extract<Tab, { type: "task" }>;
@@ -55,14 +56,14 @@ export function TabContentTask({ tab }: { tab: TaskTab }) {
 
   const floatingButton = (
     <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2">
-      <ChatCTA label="Work on this task" />
+      <ChatCTA label={<Trans>Work on this task</Trans>} />
     </div>
   );
 
   const showNav = tab.resources.length > 1;
 
   return (
-    <StandardTabWrapper floatingButton={floatingButton}>
+    <StandardContentWrapper floatingButton={floatingButton}>
       <div
         ref={scrollRef}
         className="relative h-full overflow-auto"
@@ -96,7 +97,7 @@ export function TabContentTask({ tab }: { tab: TaskTab }) {
           ) : null}
         </div>
       </div>
-    </StandardTabWrapper>
+    </StandardContentWrapper>
   );
 }
 

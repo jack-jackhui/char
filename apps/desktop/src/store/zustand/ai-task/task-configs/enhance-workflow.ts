@@ -19,7 +19,7 @@ import type { TaskArgsMapTransformed, TaskConfig } from ".";
 import type { EnhanceImageContext } from "./enhance-images";
 import { createEnhanceValidator } from "./enhance-validator";
 
-import type { Store } from "~/store/tinybase/store/main";
+import { deterministicGenerationSettings } from "~/ai/model-settings";
 import { normalizeBulletPoints } from "~/store/zustand/ai-task/shared/transform_impl";
 import { withEarlyValidationRetry } from "~/store/zustand/ai-task/shared/validate";
 import { assertCanonicalTemplateSections } from "~/templates/codec";
@@ -46,16 +46,14 @@ async function* executeWorkflow(params: {
   args: TaskArgsMapTransformed["enhance"];
   onProgress: (step: any) => void;
   signal: AbortSignal;
-  store: Store;
 }) {
-  const { model, args, onProgress, signal, store } = params;
+  const { model, args, onProgress, signal } = params;
 
   const sections = await generateTemplateIfNeeded({
     model,
     args,
     onProgress,
     signal,
-    store,
   });
   const argsWithTemplate: TaskArgsMapTransformed["enhance"] = {
     ...args,
@@ -64,7 +62,7 @@ async function* executeWorkflow(params: {
 
   const system = await getSystemPrompt(argsWithTemplate);
   const prompt = withImageContextNote(
-    await getUserPrompt(argsWithTemplate, store),
+    await getUserPrompt(argsWithTemplate),
     argsWithTemplate.imageContext.length,
   );
 
@@ -92,10 +90,7 @@ async function getSystemPrompt(args: TaskArgsMapTransformed["enhance"]) {
   return result.data;
 }
 
-async function getUserPrompt(
-  args: TaskArgsMapTransformed["enhance"],
-  _store: Store,
-) {
+async function getUserPrompt(args: TaskArgsMapTransformed["enhance"]) {
   const {
     session,
     participants,
@@ -137,25 +132,21 @@ async function generateTemplateIfNeeded(params: {
   args: TaskArgsMapTransformed["enhance"];
   onProgress: (step: any) => void;
   signal: AbortSignal;
-  store: Store;
 }): Promise<TemplateSection[] | null> {
-  const { model, args, onProgress, signal, store } = params;
+  const { model, args, onProgress, signal } = params;
 
   if (!args.template) {
     onProgress({ type: "analyzing" });
 
     const schema = z.object({ sections: z.array(templateSectionSchema) });
-    const userPrompt = withImageContextNote(
-      await getUserPrompt(args, store),
-      args.imageContext.length,
-    );
+    const userPrompt = await getUserPrompt(args);
 
     const result = await generateStructuredOutput({
       model,
       schema,
       signal,
       prompt: createTemplatePrompt(userPrompt, schema),
-      imageContext: args.imageContext,
+      imageContext: [],
     });
 
     if (!result) {
@@ -208,7 +199,7 @@ async function generateStructuredOutput<T extends z.ZodTypeAny>(params: {
   try {
     const result = await generateText({
       model,
-      temperature: 0,
+      ...deterministicGenerationSettings(model),
       output: Output.object({ schema }),
       abortSignal: signal,
       maxRetries: AI_GENERATION_MAX_RETRIES,
@@ -221,11 +212,11 @@ async function generateStructuredOutput<T extends z.ZodTypeAny>(params: {
     }
 
     return result.output as z.infer<T>;
-  } catch (error) {
+  } catch {
     try {
       const fallbackResult = await generateText({
         model,
-        temperature: 0,
+        ...deterministicGenerationSettings(model),
         abortSignal: signal,
         maxRetries: AI_GENERATION_MAX_RETRIES,
         maxOutputTokens: TEMPLATE_MAX_OUTPUT_TOKENS,

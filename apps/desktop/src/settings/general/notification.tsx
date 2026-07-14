@@ -1,3 +1,4 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useForm } from "@tanstack/react-form";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -41,10 +42,11 @@ import {
   toggleIgnoredApp,
 } from "./notification-app-options";
 
+import { useSetSettingValues } from "~/settings/queries";
 import { useConfigValues } from "~/shared/config";
-import * as settings from "~/store/tinybase/store/settings";
 
 export function NotificationSettingsView() {
+  const { t } = useLingui();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -94,47 +96,7 @@ export function NotificationSettingsView() {
     return defaultIgnoredBundleIds.includes(bundleId);
   };
 
-  const handleSetNotificationEvent = settings.UI.useSetValueCallback(
-    "notification_event",
-    (value: boolean) => value,
-    [],
-    settings.STORE_ID,
-  );
-
-  const handleSetNotificationDetect = settings.UI.useSetValueCallback(
-    "notification_detect",
-    (value: boolean) => value,
-    [],
-    settings.STORE_ID,
-  );
-
-  const handleSetRespectDnd = settings.UI.useSetValueCallback(
-    "respect_dnd",
-    (value: boolean) => value,
-    [],
-    settings.STORE_ID,
-  );
-
-  const handleSetIgnoredPlatforms = settings.UI.useSetValueCallback(
-    "ignored_platforms",
-    (value: string) => value,
-    [],
-    settings.STORE_ID,
-  );
-
-  const handleSetIncludedPlatforms = settings.UI.useSetValueCallback(
-    "included_platforms",
-    (value: string) => value,
-    [],
-    settings.STORE_ID,
-  );
-
-  const handleSetMicActiveThreshold = settings.UI.useSetValueCallback(
-    "mic_active_threshold",
-    (value: number) => value,
-    [],
-    settings.STORE_ID,
-  );
+  const setSettingValues = useSetSettingValues();
 
   const form = useForm({
     defaultValues: {
@@ -151,12 +113,14 @@ export function NotificationSettingsView() {
       },
     },
     onSubmit: async ({ value }) => {
-      handleSetNotificationEvent(value.notification_event);
-      handleSetNotificationDetect(value.notification_detect);
-      handleSetRespectDnd(value.respect_dnd);
-      handleSetIgnoredPlatforms(JSON.stringify(value.ignored_platforms));
-      handleSetIncludedPlatforms(JSON.stringify(value.included_platforms));
-      handleSetMicActiveThreshold(value.mic_active_threshold);
+      setSettingValues({
+        notification_event: value.notification_event,
+        notification_detect: value.notification_detect,
+        respect_dnd: value.respect_dnd,
+        ignored_platforms: JSON.stringify(value.ignored_platforms),
+        included_platforms: JSON.stringify(value.included_platforms),
+        mic_active_threshold: value.mic_active_threshold,
+      });
     },
   });
 
@@ -207,9 +171,13 @@ export function NotificationSettingsView() {
         {(field) => (
           <div className="flex items-start justify-between gap-4">
             <div className="flex-1">
-              <h3 className="mb-1 text-sm font-medium">Event notifications</h3>
+              <h3 className="mb-1 text-sm font-medium">
+                <Trans>Event notifications</Trans>
+              </h3>
               <p className="text-muted-foreground text-xs">
-                Get notified 5 minutes before calendar events start
+                <Trans>
+                  Get notified 5 minutes before calendar events start
+                </Trans>
               </p>
             </div>
             <Switch
@@ -226,11 +194,13 @@ export function NotificationSettingsView() {
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1">
                 <h3 className="mb-1 text-sm font-medium">
-                  Microphone detection
+                  <Trans>Microphone detection</Trans>
                 </h3>
                 <p className="text-muted-foreground text-xs">
-                  Automatically detect when a meeting starts based on microphone
-                  activity.
+                  <Trans>
+                    Automatically detect when a meeting starts based on
+                    microphone activity.
+                  </Trans>
                 </p>
               </div>
               <Switch
@@ -245,9 +215,13 @@ export function NotificationSettingsView() {
                   {(thresholdField) => (
                     <div className="mb-4 flex items-center justify-between gap-4">
                       <div className="flex-1">
-                        <h4 className="text-sm font-medium">Detection delay</h4>
+                        <h4 className="text-sm font-medium">
+                          <Trans>Detection delay</Trans>
+                        </h4>
                         <p className="text-muted-foreground text-xs">
-                          How long the mic must be active before triggering
+                          <Trans>
+                            How long the mic must be active before triggering
+                          </Trans>
                         </p>
                       </div>
                       <Select
@@ -264,8 +238,8 @@ export function NotificationSettingsView() {
                           <SelectItem value="10">10 sec</SelectItem>
                           <SelectItem value="15">15 sec</SelectItem>
                           <SelectItem value="30">30 sec</SelectItem>
-                          <SelectItem value="60">60 sec</SelectItem>
-                          <SelectItem value="120">120 sec</SelectItem>
+                          <SelectItem value="60">1 min</SelectItem>
+                          <SelectItem value="120">2 min</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -274,11 +248,13 @@ export function NotificationSettingsView() {
 
                 <div className="mb-3 flex flex-col gap-1">
                   <h4 className="text-sm font-medium">
-                    Exclude apps from detection
+                    <Trans>Exclude apps from detection</Trans>
                   </h4>
                   <p className="text-muted-foreground text-xs">
-                    Search installed apps to exclude them. Click an excluded app
-                    to include it again.
+                    <Trans>
+                      Search installed apps to exclude them. Click an excluded
+                      app to include it again.
+                    </Trans>
                   </p>
                 </div>
                 <div className="flex flex-col gap-3">
@@ -316,7 +292,7 @@ export function NotificationSettingsView() {
                               {bundleIdToName(bundleId)}
                               {isDefault && (
                                 <span className="text-[10px] opacity-70">
-                                  (default)
+                                  <Trans>(default)</Trans>
                                 </span>
                               )}
                               <Button
@@ -335,7 +311,7 @@ export function NotificationSettingsView() {
                           );
                         })}
                         <span className="text-muted-foreground text-sm">
-                          Search installed apps...
+                          <Trans>Search installed apps...</Trans>
                         </span>
                       </div>
                     </PopoverTrigger>
@@ -347,13 +323,13 @@ export function NotificationSettingsView() {
                       <AppFloatingPanel className="overflow-hidden">
                         <Command className="rounded-[inherit] border-0 bg-transparent">
                           <CommandInput
-                            placeholder="Search installed apps..."
+                            placeholder={t`Search installed apps...`}
                             value={searchQuery}
                             onValueChange={setSearchQuery}
                           />
                           <CommandEmpty>
                             <div className="text-muted-foreground px-2 py-1.5 text-sm">
-                              No apps found.
+                              <Trans>No apps found.</Trans>
                             </div>
                           </CommandEmpty>
                           <CommandList>
@@ -392,7 +368,7 @@ export function NotificationSettingsView() {
         <div className="flex items-center gap-4 pt-4 pb-2">
           <div className="border-muted min-w-0 flex-1 border-t" />
           <span className="text-muted-foreground shrink-0 text-xs font-medium">
-            For enabled notifications
+            <Trans>For enabled notifications</Trans>
           </span>
           <div className="border-muted min-w-0 flex-1 border-t" />
         </div>
@@ -402,11 +378,13 @@ export function NotificationSettingsView() {
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1">
                 <h3 className="mb-1 text-sm font-medium">
-                  Respect Do-Not-Disturb mode
+                  <Trans>Respect Do-Not-Disturb mode</Trans>
                 </h3>
                 <p className="text-muted-foreground text-xs">
-                  Don't show notifications when Do-Not-Disturb is enabled on
-                  your system
+                  <Trans>
+                    Don't show notifications when Do-Not-Disturb is enabled on
+                    your system
+                  </Trans>
                 </p>
               </div>
               <Switch

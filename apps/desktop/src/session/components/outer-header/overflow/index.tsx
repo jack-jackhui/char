@@ -1,9 +1,11 @@
+import { Trans } from "@lingui/react/macro";
 import {
   AudioLinesIcon,
   FileDownIcon,
   FileTextIcon,
   MoreHorizontalIcon,
   PictureInPicture2Icon,
+  SquareArrowOutUpRightIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -17,26 +19,30 @@ import {
   DropdownMenuTrigger,
 } from "@hypr/ui/components/ui/dropdown-menu";
 
-import { DeleteNote, DeleteRecording } from "./delete";
+import { DeleteNote } from "./delete";
 import { ExportModal } from "./export-modal";
 import { Listening } from "./listening";
 import { ShowInFinder } from "./misc";
 
-import { useAudioPlayer } from "~/audio-player";
 import { openFloatingMeetingPanel } from "~/meeting-float/host";
 import {
   useCurrentNoteHasContent,
   useHasTranscript,
 } from "~/session/components/shared";
+import { openStandaloneNoteWindow } from "~/session/window";
 import { useConfigValue } from "~/shared/config";
 import type { EditorView } from "~/store/zustand/tabs/schema";
 import { useListener } from "~/stt/contexts";
 import { useUploadFile } from "~/stt/useUploadFile";
 
 export function OverflowButton({
+  allowListening = true,
+  standaloneWindow = false,
   sessionId,
   currentView,
 }: {
+  allowListening?: boolean;
+  standaloneWindow?: boolean;
   sessionId: string;
   currentView: EditorView;
 }) {
@@ -48,10 +54,18 @@ export function OverflowButton({
     currentView,
   );
   const { uploadAudio, uploadTranscript } = useUploadFile(sessionId);
-  const { audioExists } = useAudioPlayer();
   const sessionMode = useListener((state) => state.getSessionMode(sessionId));
   const floatingBarEnabled = useConfigValue("floating_bar_enabled");
-  const canOpenFloatingPanel = floatingBarEnabled && sessionMode === "active";
+  const isMeetingInProgress =
+    sessionMode === "active" || sessionMode === "finalizing";
+  const showListeningAction =
+    allowListening && (!hasTranscript || isMeetingInProgress);
+  const showUploadActions =
+    !hasTranscript && !currentNoteHasContent && !isMeetingInProgress;
+  const canOpenFloatingPanel =
+    allowListening && floatingBarEnabled && sessionMode === "active";
+  const hasMeetingActions =
+    showListeningAction || showUploadActions || canOpenFloatingPanel;
   const openExportModal = () => {
     setOpen(false);
     requestAnimationFrame(() => setIsExportModalOpen(true));
@@ -70,6 +84,10 @@ export function OverflowButton({
       sessionId,
       enabled: floatingBarEnabled,
     });
+  };
+  const handleOpenStandaloneWindow = () => {
+    setOpen(false);
+    void openStandaloneNoteWindow(sessionId);
   };
 
   return (
@@ -92,25 +110,33 @@ export function OverflowButton({
               className="cursor-pointer"
             >
               <FileDownIcon />
-              <span>Export</span>
+              <span>
+                <Trans>Export</Trans>
+              </span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <Listening sessionId={sessionId} hasTranscript={hasTranscript} />
-            {!currentNoteHasContent && (
+            {showListeningAction && (
+              <Listening sessionId={sessionId} hasTranscript={hasTranscript} />
+            )}
+            {showUploadActions && (
               <>
                 <DropdownMenuItem
                   onClick={handleUploadAudio}
                   className="cursor-pointer"
                 >
                   <AudioLinesIcon />
-                  <span>Upload audio</span>
+                  <span>
+                    <Trans>Upload audio</Trans>
+                  </span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={handleUploadTranscript}
                   className="cursor-pointer"
                 >
                   <FileTextIcon />
-                  <span>Upload transcript</span>
+                  <span>
+                    <Trans>Upload transcript</Trans>
+                  </span>
                 </DropdownMenuItem>
               </>
             )}
@@ -120,13 +146,24 @@ export function OverflowButton({
                 className="cursor-pointer"
               >
                 <PictureInPicture2Icon />
-                <span>Open floating panel</span>
+                <span>
+                  <Trans>Open floating panel</Trans>
+                </span>
               </DropdownMenuItem>
             )}
-            <DropdownMenuSeparator />
+            {hasMeetingActions && <DropdownMenuSeparator />}
+            {!standaloneWindow && (
+              <DropdownMenuItem
+                onClick={handleOpenStandaloneWindow}
+                className="cursor-pointer"
+              >
+                <SquareArrowOutUpRightIcon />
+                <span>
+                  <Trans>Open in New Window</Trans>
+                </span>
+              </DropdownMenuItem>
+            )}
             <ShowInFinder sessionId={sessionId} />
-            {audioExists && <DropdownMenuSeparator />}
-            {audioExists && <DeleteRecording sessionId={sessionId} />}
             <DeleteNote sessionId={sessionId} />
           </AppFloatingPanel>
         </DropdownMenuContent>

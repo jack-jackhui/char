@@ -1,3 +1,4 @@
+import { useLingui } from "@lingui/react/macro";
 import { SquareIcon } from "lucide-react";
 import {
   memo,
@@ -21,91 +22,23 @@ import {
   TimelinePrecision,
 } from "./utils";
 
+import { useIgnoredEvents } from "~/calendar/ignored-events";
 import { writeSessionContextDragData } from "~/chat/context/session-drag";
-import { SessionPreviewCard } from "~/session/components/session-preview-card";
+import { useDeleteSession } from "~/session/hooks/useDeleteSession";
 import { useIsSessionEnhancing } from "~/session/hooks/useEnhancedNotes";
+import { getOrCreateSessionForEventId } from "~/session/queries";
 import { getSessionEvent } from "~/session/utils";
+import { openStandaloneNoteWindow } from "~/session/window";
 import type { MenuItemDef } from "~/shared/hooks/useNativeContextMenu";
 import { InteractiveButton } from "~/shared/ui/interactive-button";
-import { useIgnoredEvents } from "~/store/tinybase/hooks";
-import {
-  captureSessionData,
-  deleteSessionCascade,
-  finalizeSessionDeletion,
-} from "~/store/tinybase/store/deleteSession";
-import * as main from "~/store/tinybase/store/main";
-import { getOrCreateSessionForEventId } from "~/store/tinybase/store/sessions";
 import { useSessionTitle } from "~/store/zustand/live-title";
-import { type TabInput, useTabs } from "~/store/zustand/tabs";
+import { useTabs } from "~/store/zustand/tabs";
 import { useTimelineSelection } from "~/store/zustand/timeline-selection";
-import { useUndoDelete } from "~/store/zustand/undo-delete";
 import { useListener } from "~/stt/contexts";
 
-export const TimelineItemComponent = memo(
-  ({
-    item,
-    precision,
-    selected,
-    timezone,
-    multiSelected,
-    flatItemKeys,
-    selectedNodeRef,
-  }: {
-    item: TimelineItem;
-    precision: TimelinePrecision;
-    selected: boolean;
-    timezone?: string;
-    multiSelected: boolean;
-    flatItemKeys: string[];
-    selectedNodeRef?: RefCallback<HTMLDivElement>;
-  }) => {
-    if (item.type === "event") {
-      return (
-        <EventItem
-          item={item}
-          precision={precision}
-          selected={selected}
-          timezone={timezone}
-          multiSelected={multiSelected}
-          flatItemKeys={flatItemKeys}
-          selectedNodeRef={selectedNodeRef}
-        />
-      );
-    }
-    return (
-      <SessionItem
-        item={item}
-        precision={precision}
-        selected={selected}
-        timezone={timezone}
-        multiSelected={multiSelected}
-        flatItemKeys={flatItemKeys}
-        selectedNodeRef={selectedNodeRef}
-      />
-    );
-  },
-);
+const EMPTY_TIMELINE_ITEM_KEYS: string[] = [];
 
-function ItemBase({
-  title,
-  displayTime,
-  isLive,
-  amplitude,
-  showSpinner,
-  selected,
-  ignored,
-  muted,
-  multiSelected,
-  onClick,
-  onCmdClick,
-  onShiftClick,
-  onStop,
-  onDragStart,
-  contextMenu,
-  draggable,
-  selectedNodeRef,
-  timelineSessionId,
-}: {
+type ItemBaseProps = {
   title: string;
   displayTime: string;
   isLive?: boolean;
@@ -116,6 +49,7 @@ function ItemBase({
   muted?: boolean;
   multiSelected: boolean;
   onClick: () => void;
+  onDoubleClick?: () => void;
   onCmdClick: () => void;
   onShiftClick: () => void;
   onStop?: () => void;
@@ -123,37 +57,152 @@ function ItemBase({
   contextMenu: MenuItemDef[];
   draggable?: boolean;
   selectedNodeRef?: RefCallback<HTMLDivElement>;
+  itemNodeRef?: RefCallback<HTMLDivElement>;
   timelineSessionId?: string;
-}) {
+  isUpcoming?: boolean;
+  upcomingProgress?: number;
+};
+
+export const TimelineItemComponent = memo(
+  ({
+    item,
+    precision,
+    selected,
+    timezone,
+    multiSelected,
+    flatItemKeys,
+    getFlatItemKeys,
+    selectedNodeRef,
+    itemNodeRef,
+    isUpcoming,
+    upcomingProgress,
+  }: {
+    item: TimelineItem;
+    precision: TimelinePrecision;
+    selected: boolean;
+    timezone?: string;
+    multiSelected: boolean;
+    flatItemKeys?: string[];
+    getFlatItemKeys?: () => string[];
+    selectedNodeRef?: RefCallback<HTMLDivElement>;
+    itemNodeRef?: RefCallback<HTMLDivElement>;
+    isUpcoming?: boolean;
+    upcomingLabel?: string;
+    upcomingProgress?: number;
+  }) => {
+    const readFlatItemKeys =
+      getFlatItemKeys ?? (() => flatItemKeys ?? EMPTY_TIMELINE_ITEM_KEYS);
+
+    if (item.type === "event") {
+      return (
+        <EventItem
+          item={item}
+          precision={precision}
+          selected={selected}
+          timezone={timezone}
+          multiSelected={multiSelected}
+          getFlatItemKeys={readFlatItemKeys}
+          selectedNodeRef={selectedNodeRef}
+          itemNodeRef={itemNodeRef}
+          isUpcoming={isUpcoming}
+          upcomingProgress={upcomingProgress}
+        />
+      );
+    }
+    return (
+      <SessionItem
+        item={item}
+        precision={precision}
+        selected={selected}
+        timezone={timezone}
+        multiSelected={multiSelected}
+        getFlatItemKeys={readFlatItemKeys}
+        selectedNodeRef={selectedNodeRef}
+        itemNodeRef={itemNodeRef}
+        isUpcoming={isUpcoming}
+        upcomingProgress={upcomingProgress}
+      />
+    );
+  },
+);
+
+const ItemBase = memo(function ItemBase({
+  title,
+  displayTime,
+  isLive,
+  amplitude,
+  showSpinner,
+  selected,
+  ignored,
+  muted,
+  multiSelected,
+  onClick,
+  onDoubleClick,
+  onCmdClick,
+  onShiftClick,
+  onStop,
+  onDragStart,
+  contextMenu,
+  draggable,
+  selectedNodeRef,
+  itemNodeRef,
+  timelineSessionId,
+  isUpcoming,
+  upcomingProgress,
+}: ItemBaseProps) {
+  const { t } = useLingui();
   const hasSelection = useTimelineSelection((s) => s.selectedIds.length > 0);
   const showLiveStop = isLive && onStop;
+  const showUpcomingGauge =
+    typeof upcomingProgress === "number" &&
+    Boolean(isUpcoming) &&
+    !isLive &&
+    !showSpinner;
+  const upcomingGaugePercent =
+    typeof upcomingProgress === "number"
+      ? Math.round(Math.max(0, Math.min(upcomingProgress, 1)) * 100)
+      : 0;
   const showTrailingStatus = showLiveStop || showSpinner;
+  const setItemRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      selectedNodeRef?.(node);
+      itemNodeRef?.(node);
+    },
+    [selectedNodeRef, itemNodeRef],
+  );
 
   return (
     <div
-      ref={selectedNodeRef}
+      ref={setItemRef}
       data-sidebar-timeline-session-id={timelineSessionId}
       className="group/sidebar-live-item relative"
     >
       <InteractiveButton
         onClick={ignored ? undefined : onClick}
+        onDoubleClick={ignored ? undefined : onDoubleClick}
         onCmdClick={ignored ? undefined : onCmdClick}
         onShiftClick={ignored ? undefined : onShiftClick}
         onDragStart={onDragStart}
         contextMenu={hasSelection ? undefined : contextMenu}
         className={cn([
           "w-full rounded-lg px-3 py-2 text-left",
+          showUpcomingGauge && "pl-4",
           showTrailingStatus && "pr-10",
           ignored ? "cursor-default" : "cursor-pointer",
           multiSelected && "bg-accent",
           !multiSelected && selected && "bg-accent",
           !multiSelected && !selected && "hover:bg-accent/50",
+          isUpcoming &&
+            !isLive && [
+              "bg-destructive/8 text-foreground",
+              "focus-visible:ring-destructive/25",
+            ],
           isLive && [
             "bg-destructive text-destructive-foreground hover:bg-destructive/90",
             "focus-visible:ring-destructive/40 focus-visible:ring-2 focus-visible:outline-hidden",
           ],
           ignored && "opacity-40",
-          !ignored && muted && !isLive && "opacity-65",
+          !ignored && muted && !isLive && !isUpcoming && "opacity-65",
         ])}
         draggable={draggable}
       >
@@ -165,7 +214,7 @@ function ItemBase({
                 ignored && "line-through",
               )}
             >
-              {title || "Untitled"}
+              {title || t`Untitled`}
             </div>
             {displayTime && (
               <div
@@ -182,6 +231,19 @@ function ItemBase({
           </div>
         </div>
       </InteractiveButton>
+      {showUpcomingGauge ? (
+        <div
+          aria-hidden
+          data-sidebar-timeline-upcoming-gauge
+          className="bg-destructive/20 pointer-events-none absolute top-2 bottom-2 left-1.5 w-0.5 overflow-hidden rounded-full"
+        >
+          <div
+            data-sidebar-timeline-upcoming-gauge-fill
+            className="bg-destructive absolute bottom-0 left-0 w-full rounded-full transition-[height] duration-300 ease-linear"
+            style={{ height: `${upcomingGaugePercent}%` }}
+          />
+        </div>
+      ) : null}
       {showSpinner ? (
         <div
           aria-hidden
@@ -193,7 +255,7 @@ function ItemBase({
       {showLiveStop ? (
         <button
           type="button"
-          aria-label="Stop listening"
+          aria-label={t`Stop listening`}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -228,6 +290,33 @@ function ItemBase({
       ) : null}
     </div>
   );
+}, itemBasePropsAreEqual);
+
+function itemBasePropsAreEqual(prev: ItemBaseProps, next: ItemBaseProps) {
+  return (
+    prev.title === next.title &&
+    prev.displayTime === next.displayTime &&
+    prev.isLive === next.isLive &&
+    prev.amplitude === next.amplitude &&
+    prev.showSpinner === next.showSpinner &&
+    prev.selected === next.selected &&
+    prev.ignored === next.ignored &&
+    prev.muted === next.muted &&
+    prev.multiSelected === next.multiSelected &&
+    prev.onClick === next.onClick &&
+    prev.onDoubleClick === next.onDoubleClick &&
+    prev.onCmdClick === next.onCmdClick &&
+    prev.onShiftClick === next.onShiftClick &&
+    prev.onStop === next.onStop &&
+    prev.onDragStart === next.onDragStart &&
+    prev.contextMenu === next.contextMenu &&
+    prev.draggable === next.draggable &&
+    prev.selectedNodeRef === next.selectedNodeRef &&
+    prev.itemNodeRef === next.itemNodeRef &&
+    prev.timelineSessionId === next.timelineSessionId &&
+    prev.isUpcoming === next.isUpcoming &&
+    prev.upcomingProgress === next.upcomingProgress
+  );
 }
 
 const EventItem = memo(
@@ -237,24 +326,29 @@ const EventItem = memo(
     selected,
     timezone,
     multiSelected,
-    flatItemKeys,
+    getFlatItemKeys,
     selectedNodeRef,
+    itemNodeRef,
+    isUpcoming,
+    upcomingProgress,
   }: {
     item: EventTimelineItem;
     precision: TimelinePrecision;
     selected: boolean;
     timezone?: string;
     multiSelected: boolean;
-    flatItemKeys: string[];
+    getFlatItemKeys: () => string[];
     selectedNodeRef?: RefCallback<HTMLDivElement>;
+    itemNodeRef?: RefCallback<HTMLDivElement>;
+    isUpcoming?: boolean;
+    upcomingProgress?: number;
   }) => {
-    const store = main.UI.useStore(main.STORE_ID);
+    const { t } = useLingui();
     const openCurrent = useTabs((state) => state.openCurrent);
-    const openNew = useTabs((state) => state.openNew);
 
     const eventId = item.id;
     const trackingIdEvent = item.data.tracking_id_event;
-    const title = item.data.title || "Untitled";
+    const title = item.data.title || t`Untitled`;
     const recurrenceSeriesId = item.data.recurrence_series_id;
 
     const {
@@ -272,25 +366,23 @@ const EventItem = memo(
       [item.data.started_at, precision, timezone],
     );
 
-    const openEvent = useCallback(
-      (openInNewTab: boolean) => {
-        if (!store || !eventId) {
-          return;
-        }
-
-        const sessionId = getOrCreateSessionForEventId(store, eventId, title);
-        const tab: TabInput = { id: sessionId, type: "sessions" };
-        openInNewTab ? openNew(tab) : openCurrent(tab);
-      },
-      [eventId, store, title, openCurrent, openNew],
-    );
+    const openEvent = useCallback(() => {
+      if (!eventId) return;
+      void getOrCreateSessionForEventId(eventId, title)
+        .then((sessionId) => {
+          openCurrent({ id: sessionId, type: "sessions" });
+        })
+        .catch((error) => {
+          console.error("[timeline] failed to open event note", error);
+        });
+    }, [eventId, title, openCurrent]);
 
     const itemKey = `event-${item.id}`;
     const muted = isTimelineItemInFuture(item);
 
     const handleClick = useCallback(() => {
       useTimelineSelection.getState().setAnchor(itemKey);
-      openEvent(false);
+      openEvent();
     }, [openEvent, itemKey]);
 
     const handleCmdClick = useCallback(() => {
@@ -298,8 +390,8 @@ const EventItem = memo(
     }, [itemKey]);
 
     const handleShiftClick = useCallback(() => {
-      useTimelineSelection.getState().selectRange(flatItemKeys, itemKey);
-    }, [flatItemKeys, itemKey]);
+      useTimelineSelection.getState().selectRange(getFlatItemKeys(), itemKey);
+    }, [getFlatItemKeys, itemKey]);
 
     const handleIgnore = useCallback(() => {
       if (!trackingIdEvent) return;
@@ -321,57 +413,49 @@ const EventItem = memo(
       ignoreSeries(recurrenceSeriesId);
     }, [recurrenceSeriesId, ignoreSeries]);
 
-    const handleOpenNewTab = useCallback(() => {
-      openEvent(true);
-    }, [openEvent]);
-
     const contextMenu = useMemo(() => {
       if (ignored) {
         if (recurrenceSeriesId) {
           return [
             {
               id: "unignore",
-              text: "Show This Event",
+              text: t`Show This Event`,
               action: handleUnignore,
             },
             {
               id: "unignore-series",
-              text: "Show All Recurring Events",
+              text: t`Show All Recurring Events`,
               action: handleUnignoreSeries,
             },
           ];
         }
-        return [{ id: "unignore", text: "Show Event", action: handleUnignore }];
+        return [
+          { id: "unignore", text: t`Show Event`, action: handleUnignore },
+        ];
       }
       const menu: MenuItemDef[] = [
         {
-          id: "open-new-tab",
-          text: "Open in New Tab",
-          action: handleOpenNewTab,
-        },
-        { separator: true as const },
-        {
           id: "ignore",
-          text: recurrenceSeriesId ? "Delete This Event" : "Delete Event",
+          text: recurrenceSeriesId ? t`Delete This Event` : t`Delete Event`,
           action: handleIgnore,
         },
       ];
       if (recurrenceSeriesId) {
         menu.push({
           id: "ignore-series",
-          text: "Delete All Recurring Events",
+          text: t`Delete All Recurring Events`,
           action: handleIgnoreSeries,
         });
       }
       return menu;
     }, [
       ignored,
-      handleOpenNewTab,
       handleIgnore,
       handleUnignore,
       handleUnignoreSeries,
       handleIgnoreSeries,
       recurrenceSeriesId,
+      t,
     ]);
 
     return (
@@ -387,6 +471,9 @@ const EventItem = memo(
         onShiftClick={handleShiftClick}
         contextMenu={contextMenu}
         selectedNodeRef={selected ? selectedNodeRef : undefined}
+        itemNodeRef={itemNodeRef}
+        isUpcoming={isUpcoming}
+        upcomingProgress={upcomingProgress}
       />
     );
   },
@@ -399,33 +486,29 @@ const SessionItem = memo(
     selected,
     timezone,
     multiSelected,
-    flatItemKeys,
+    getFlatItemKeys,
     selectedNodeRef,
+    itemNodeRef,
+    isUpcoming,
+    upcomingProgress,
   }: {
     item: SessionTimelineItem;
     precision: TimelinePrecision;
     selected: boolean;
     timezone?: string;
     multiSelected: boolean;
-    flatItemKeys: string[];
+    getFlatItemKeys: () => string[];
     selectedNodeRef?: RefCallback<HTMLDivElement>;
+    itemNodeRef?: RefCallback<HTMLDivElement>;
+    isUpcoming?: boolean;
+    upcomingProgress?: number;
   }) => {
-    const store = main.UI.useStore(main.STORE_ID);
-    const indexes = main.UI.useIndexes(main.STORE_ID);
+    const { t } = useLingui();
     const openCurrent = useTabs((state) => state.openCurrent);
-    const openNew = useTabs((state) => state.openNew);
-    const invalidateResource = useTabs((state) => state.invalidateResource);
-    const addDeletion = useUndoDelete((state) => state.addDeletion);
-    const { ignoreEvent } = useIgnoredEvents();
+    const deleteSession = useDeleteSession();
 
     const sessionId = item.id;
-    const storeTitle = main.UI.useCell(
-      "sessions",
-      sessionId,
-      "title",
-      main.STORE_ID,
-    ) as string | undefined;
-    const title = useSessionTitle(sessionId, storeTitle);
+    const title = useSessionTitle(sessionId, item.data.title ?? undefined);
 
     const { sessionMode, stop, amplitude } = useListener((state) => {
       const sessionMode = state.getSessionMode(sessionId);
@@ -442,10 +525,7 @@ const SessionItem = memo(
     const showSpinner =
       !selected && !isLive && (isFinalizing || isEnhancing || isBatching);
 
-    const sessionEvent = useMemo(
-      () => getSessionEvent(item.data),
-      [item.data.event_json],
-    );
+    const sessionEvent = getSessionEvent(item.data);
 
     const displayTime = useMemo(
       () =>
@@ -470,54 +550,27 @@ const SessionItem = memo(
     }, [itemKey]);
 
     const handleShiftClick = useCallback(() => {
-      useTimelineSelection.getState().selectRange(flatItemKeys, itemKey);
-    }, [flatItemKeys, itemKey]);
+      useTimelineSelection.getState().selectRange(getFlatItemKeys(), itemKey);
+    }, [getFlatItemKeys, itemKey]);
+
+    const handleOpenStandaloneWindow = useCallback(() => {
+      void openStandaloneNoteWindow(sessionId);
+    }, [sessionId]);
 
     const handleDragStart = useCallback(
       (event: DragEvent<HTMLElement>) => {
         writeSessionContextDragData(
           event.dataTransfer,
           sessionId,
-          title || "Untitled",
+          title || t`Untitled`,
         );
       },
-      [sessionId, title],
+      [sessionId, title, t],
     );
 
-    const handleOpenNewTab = useCallback(() => {
-      openNew({ id: sessionId, type: "sessions" });
-    }, [sessionId, openNew]);
-
     const handleDelete = useCallback(() => {
-      if (!store) {
-        return;
-      }
-
-      if (sessionEvent?.tracking_id) {
-        ignoreEvent(sessionEvent.tracking_id);
-      }
-
-      const capturedData = captureSessionData(store, indexes, sessionId);
-
-      invalidateResource("sessions", sessionId);
-      void deleteSessionCascade(store, indexes, sessionId, {
-        deferFilesystemDelete: true,
-      });
-
-      if (capturedData) {
-        addDeletion(capturedData, () => {
-          void finalizeSessionDeletion(sessionId);
-        });
-      }
-    }, [
-      store,
-      indexes,
-      sessionId,
-      sessionEvent,
-      ignoreEvent,
-      invalidateResource,
-      addDeletion,
-    ]);
+      deleteSession(sessionId, sessionEvent?.tracking_id);
+    }, [deleteSession, sessionId, sessionEvent?.tracking_id]);
 
     const handleShowInFinder = useCallback(async () => {
       const result = await fsSyncCommands.sessionDir(sessionId);
@@ -529,57 +582,52 @@ const SessionItem = memo(
     const contextMenu = useMemo(
       () => [
         {
-          id: "open-new-tab",
-          text: "Open in New Tab",
-          action: handleOpenNewTab,
+          id: "open-new-window",
+          text: t`Open in New Window`,
+          action: handleOpenStandaloneWindow,
         },
         {
           id: "show",
-          text: "Show in Finder",
+          text: t`Show in Finder`,
           action: handleShowInFinder,
         },
         { separator: true as const },
         {
           id: "delete",
-          text: "Delete Note",
+          text: t`Delete Note`,
           action: handleDelete,
         },
       ],
-      [handleOpenNewTab, handleShowInFinder, handleDelete],
+      [handleOpenStandaloneWindow, handleShowInFinder, handleDelete, t],
     );
 
     return (
-      <SessionPreviewCard
-        sessionId={sessionId}
-        side="right"
-        enabled={!selected}
-      >
-        <ItemBase
-          title={title}
-          displayTime={displayTime}
-          isLive={isLive}
-          amplitude={Math.max(
-            0.25,
-            Math.min(
-              Math.hypot(amplitude?.mic ?? 0, amplitude?.speaker ?? 0),
-              1,
-            ),
-          )}
-          showSpinner={showSpinner}
-          selected={selected}
-          muted={muted}
-          multiSelected={multiSelected}
-          onClick={handleClick}
-          onCmdClick={handleCmdClick}
-          onShiftClick={handleShiftClick}
-          onStop={stop}
-          onDragStart={handleDragStart}
-          contextMenu={contextMenu}
-          selectedNodeRef={selected ? selectedNodeRef : undefined}
-          timelineSessionId={sessionId}
-          draggable
-        />
-      </SessionPreviewCard>
+      <ItemBase
+        title={title}
+        displayTime={displayTime}
+        isLive={isLive}
+        amplitude={Math.max(
+          0.25,
+          Math.min(Math.hypot(amplitude?.mic ?? 0, amplitude?.speaker ?? 0), 1),
+        )}
+        showSpinner={showSpinner}
+        selected={selected}
+        muted={muted}
+        multiSelected={multiSelected}
+        onClick={handleClick}
+        onDoubleClick={handleOpenStandaloneWindow}
+        onCmdClick={handleCmdClick}
+        onShiftClick={handleShiftClick}
+        onStop={stop}
+        onDragStart={handleDragStart}
+        contextMenu={contextMenu}
+        selectedNodeRef={selected ? selectedNodeRef : undefined}
+        itemNodeRef={itemNodeRef}
+        timelineSessionId={sessionId}
+        isUpcoming={isUpcoming}
+        upcomingProgress={upcomingProgress}
+        draggable
+      />
     );
   },
 );

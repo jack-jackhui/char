@@ -1,5 +1,5 @@
 import type { EditorView } from "prosemirror-view";
-import { forwardRef, useCallback, useEffect, useMemo, useRef } from "react";
+import { forwardRef, useCallback, useMemo, useRef } from "react";
 
 import { parseJsonContent } from "@hypr/editor/markdown";
 import {
@@ -8,15 +8,22 @@ import {
   type NoteEditorRef,
 } from "@hypr/editor/note";
 import { commands as analyticsCommands } from "@hypr/plugin-analytics";
+import { cn } from "@hypr/utils";
+
+import { AudioDropTarget } from "./audio-drop-target";
+import { useNoteFileHandlerConfig } from "./file-handler";
 
 import { AppLinkView } from "~/editor-bridge/app-link-view";
 import { useMentionConfig } from "~/editor-bridge/mention-config";
 import { openEditorLink } from "~/editor-bridge/open-editor-link";
 import { sessionMentionDropConfig } from "~/editor-bridge/session-mention-drop";
 import { SessionNodeView } from "~/editor-bridge/session-view";
-import { emitRawEditorSync } from "~/session/raw-editor-sync";
-import { useFileUpload } from "~/shared/hooks/useFileUpload";
-import * as main from "~/store/tinybase/store/main";
+import { hasStoredNoteContent } from "~/session/components/shared";
+import { useUpdateSession } from "~/session/queries";
+import {
+  ensureFirstLineTitle,
+  extractFirstLineTitle,
+} from "~/session/title-content";
 
 const extraNodeViews = { appLink: AppLinkView, session: SessionNodeView };
 
@@ -24,6 +31,8 @@ export const RawEditor = forwardRef<
   NoteEditorRef,
   {
     sessionId: string;
+    rawMd: string;
+    sessionTitle: string;
     className?: string;
     onNavigateToTitle?: (pixelWidth?: number) => void;
     syncTasks?: boolean;
@@ -35,6 +44,8 @@ export const RawEditor = forwardRef<
   (
     {
       sessionId,
+      rawMd,
+      sessionTitle,
       className,
       onNavigateToTitle,
       syncTasks = true,
@@ -44,33 +55,33 @@ export const RawEditor = forwardRef<
     },
     ref,
   ) => {
-    const rawMd = main.UI.useCell(
-      "sessions",
-      sessionId,
-      "raw_md",
-      main.STORE_ID,
-    );
-    const onFileUpload = useFileUpload(sessionId);
-    const syncSourceId = useRawEditorSyncSourceId();
-
+    const updateSession = useUpdateSession(sessionId);
+    const { audioDropTargetProps, fileHandlerConfig, isAudioDragActive } =
+      useNoteFileHandlerConfig(sessionId);
     const initialContent = useMemo<JSONContent>(
-      () => parseJsonContent(rawMd as string),
-      [rawMd],
+      () => ensureFirstLineTitle(parseJsonContent(rawMd), sessionTitle),
+      [rawMd, sessionTitle],
     );
 
-    const persistChange = main.UI.useSetPartialRowCallback(
-      "sessions",
-      sessionId,
-      (input: JSONContent) => ({ raw_md: JSON.stringify(input) }),
-      [],
-      main.STORE_ID,
+    const persistChange = useCallback(
+      (input: JSONContent) => {
+        const title = extractFirstLineTitle(input);
+        return updateSession({
+          raw_md: JSON.stringify(input),
+          ...(title !== null || hasStoredNoteContent(rawMd)
+            ? { title: title ?? "" }
+            : {}),
+        });
+      },
+      [rawMd, updateSession],
     );
 
     const hasTrackedWriteRef = useRef(false);
-
-    useEffect(() => {
+    const trackedSessionIdRef = useRef(sessionId);
+    if (trackedSessionIdRef.current !== sessionId) {
+      trackedSessionIdRef.current = sessionId;
       hasTrackedWriteRef.current = false;
-    }, [sessionId]);
+    }
 
     const hasNonEmptyText = useCallback(
       (node?: JSONContent): boolean =>
@@ -81,60 +92,59 @@ export const RawEditor = forwardRef<
 
     const handleChange = useCallback(
       (input: JSONContent) => {
-        const nextRawMd = JSON.stringify(input);
-        persistChange(input);
-        emitRawEditorSync({
-          sessionId,
-          rawMd: nextRawMd,
-          sourceId: syncSourceId,
+        void persistChange(input).catch((error) => {
+          console.error("[raw-editor] failed to persist note", error);
         });
 
         if (!hasTrackedWriteRef.current) {
           const hasContent = hasNonEmptyText(input);
           if (hasContent) {
             hasTrackedWriteRef.current = true;
-            void analyticsCommands.event({
-              event: "note_edited",
-              has_content: true,
-            });
+            void trackNoteEdited();
           }
         }
       },
-      [persistChange, sessionId, syncSourceId, hasNonEmptyText],
+      [persistChange, hasNonEmptyText],
     );
 
-    const fileHandlerConfig = useMemo(() => ({ onFileUpload }), [onFileUpload]);
     const mentionConfig = useMentionConfig();
 
     return (
-      <NoteEditor
-        ref={ref}
-        className={className}
-        key={`session-${sessionId}-raw`}
-        initialContent={initialContent}
-        handleChange={handleChange}
-        mentionConfig={mentionConfig}
-        sessionMentionDropConfig={sessionMentionDropConfig}
-        onNavigateToTitle={onNavigateToTitle}
-        onLinkOpen={openEditorLink}
-        fileHandlerConfig={fileHandlerConfig}
-        taskSource={
-          syncTasks ? { type: "session_raw_note", id: sessionId } : undefined
-        }
-        extraNodeViews={extraNodeViews}
-        showFormatToolbar={showFormatToolbar}
-        onViewReady={onViewReady}
-        onViewDisposed={onViewDisposed}
-      />
+      <AudioDropTarget
+        targetProps={audioDropTargetProps}
+        isActive={isAudioDragActive}
+      >
+        <NoteEditor
+          ref={ref}
+          className={cn(["session-note-editor", className])}
+          key={`session-${sessionId}-raw`}
+          initialContent={initialContent}
+          handleChange={handleChange}
+          mentionConfig={mentionConfig}
+          sessionMentionDropConfig={sessionMentionDropConfig}
+          onNavigateToTitle={onNavigateToTitle}
+          onLinkOpen={openEditorLink}
+          fileHandlerConfig={fileHandlerConfig}
+          taskSource={
+            syncTasks ? { type: "session_raw_note", id: sessionId } : undefined
+          }
+          extraNodeViews={extraNodeViews}
+          showFormatToolbar={showFormatToolbar}
+          onViewReady={onViewReady}
+          onViewDisposed={onViewDisposed}
+        />
+      </AudioDropTarget>
     );
   },
 );
 
-function useRawEditorSyncSourceId() {
-  const sourceIdRef = useRef<string | null>(null);
-  if (!sourceIdRef.current) {
-    sourceIdRef.current = crypto.randomUUID();
+async function trackNoteEdited() {
+  try {
+    await analyticsCommands.event({
+      event: "note_edited",
+      has_content: true,
+    });
+  } catch (error) {
+    console.error("[raw-editor] failed to record note analytics", error);
   }
-
-  return sourceIdRef.current;
 }

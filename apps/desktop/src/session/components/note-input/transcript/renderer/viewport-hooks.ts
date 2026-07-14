@@ -9,11 +9,17 @@ import {
 
 export function useScrollDetection(
   containerRef: RefObject<HTMLDivElement | null>,
+  active = true,
 ) {
+  const [isAtTop, setIsAtTop] = useState(true);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
+  const [scrollTarget, setScrollTarget] = useState<"top" | "bottom" | null>(
+    null,
+  );
   const lastScrollTopRef = useRef(0);
   const userScrolledAwayRef = useRef(false);
+  const wasActiveRef = useRef(active);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -24,10 +30,13 @@ export function useScrollDetection(
     lastScrollTopRef.current = element.scrollTop;
 
     const handleScroll = () => {
-      const threshold = 100;
+      const topThreshold = 40;
+      const bottomThreshold = 100;
       const distanceToBottom =
         element.scrollHeight - element.scrollTop - element.clientHeight;
-      const isNearBottom = distanceToBottom < threshold;
+      const isNearTop = element.scrollTop < topThreshold;
+      const isNearBottom = distanceToBottom < bottomThreshold;
+      setIsAtTop(isNearTop);
       setIsAtBottom(isNearBottom);
 
       const currentTop = element.scrollTop;
@@ -35,9 +44,15 @@ export function useScrollDetection(
       lastScrollTopRef.current = currentTop;
 
       const scrolledUp = currentTop < prevTop - 2;
+      const scrolledDown = currentTop > prevTop + 2;
       if (scrolledUp) {
         userScrolledAwayRef.current = true;
         setAutoScrollEnabled(false);
+        setScrollTarget("bottom");
+      }
+
+      if (scrolledDown) {
+        setScrollTarget("top");
       }
 
       if (isNearBottom && !userScrolledAwayRef.current) {
@@ -50,6 +65,15 @@ export function useScrollDetection(
     return () => element.removeEventListener("scroll", handleScroll);
   }, [containerRef]);
 
+  useEffect(() => {
+    if (active && !wasActiveRef.current && !userScrolledAwayRef.current) {
+      setAutoScrollEnabled(true);
+      setScrollTarget(null);
+    }
+
+    wasActiveRef.current = active;
+  }, [active]);
+
   const scrollToBottom = () => {
     const element = containerRef.current;
     if (!element) {
@@ -57,10 +81,27 @@ export function useScrollDetection(
     }
     userScrolledAwayRef.current = false;
     setAutoScrollEnabled(true);
+    setScrollTarget(null);
     element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
   };
 
-  return { isAtBottom, autoScrollEnabled, scrollToBottom };
+  const scrollToTop = () => {
+    const element = containerRef.current;
+    if (!element) {
+      return;
+    }
+    setScrollTarget(null);
+    element.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  return {
+    isAtTop,
+    isAtBottom,
+    autoScrollEnabled,
+    scrollTarget,
+    scrollToTop,
+    scrollToBottom,
+  };
 }
 
 export function useAutoScroll(
@@ -71,6 +112,7 @@ export function useAutoScroll(
   const rafRef = useRef<number | null>(null);
   const lastHeightRef = useRef(0);
   const initialFlushRef = useRef(enabled);
+  const previousEnabledRef = useRef(enabled);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -107,9 +149,12 @@ export function useAutoScroll(
     if (initialFlushRef.current) {
       initialFlushRef.current = false;
       schedule(true);
+    } else if (enabled && !previousEnabledRef.current) {
+      schedule(true);
     } else {
-      schedule();
+      schedule(enabled);
     }
+    previousEnabledRef.current = enabled;
 
     const resizeObserver = new ResizeObserver(() => {
       const nextHeight = element.scrollHeight;
@@ -117,7 +162,7 @@ export function useAutoScroll(
         return;
       }
       lastHeightRef.current = nextHeight;
-      schedule();
+      schedule(enabled);
     });
 
     const targets = new Set<Element>([element]);

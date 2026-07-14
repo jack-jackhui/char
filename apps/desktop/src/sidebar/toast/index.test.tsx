@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   updateSettingsTabState: vi.fn(),
   clearDevtoolsPreview: vi.fn(),
   setToastActionTarget: vi.fn(),
+  sessionMode: "inactive",
 }));
 
 vi.mock("~/auth", () => ({
@@ -68,6 +69,12 @@ vi.mock("~/store/zustand/toast-action", () => ({
   ) => selector({ setTarget: mocks.setToastActionTarget }),
 }));
 
+vi.mock("~/stt/contexts", () => ({
+  useListener: (
+    selector: (state: { getSessionMode: () => string }) => unknown,
+  ) => selector({ getSessionMode: () => mocks.sessionMode }),
+}));
+
 vi.mock("./useDismissedToasts", () => ({
   useDismissedToasts: () => ({
     dismissToast: mocks.dismissToast,
@@ -76,6 +83,7 @@ vi.mock("./useDismissedToasts", () => ({
 }));
 
 import { ToastArea } from "./index";
+import { showTransientToast, useTransientToast } from "./transient";
 
 describe("ToastArea", () => {
   beforeEach(() => {
@@ -86,9 +94,12 @@ describe("ToastArea", () => {
     mocks.updateSettingsTabState.mockClear();
     mocks.clearDevtoolsPreview.mockClear();
     mocks.setToastActionTarget.mockClear();
+    mocks.sessionMode = "inactive";
+    useTransientToast.getState().clearToast();
   });
 
   afterEach(() => {
+    useTransientToast.getState().clearToast();
     cleanup();
     document.body.innerHTML = "";
     vi.useRealTimers();
@@ -109,17 +120,62 @@ describe("ToastArea", () => {
     expect(toastContainer?.style.top).toBe("56px");
   });
 
-  it("positions the left sidebar toast relative to the main white surface", () => {
+  it("keeps default placement centered while anchoring vertically to the main surface", () => {
+    const mainSurface = document.createElement("div");
+    mainSurface.setAttribute("data-chat-floating-anchor", "");
+    vi.spyOn(mainSurface, "getBoundingClientRect").mockReturnValue({
+      bottom: 552,
+      height: 500,
+      left: 200,
+      right: 800,
+      top: 52,
+      width: 600,
+      x: 200,
+      y: 52,
+      toJSON: () => ({}),
+    });
+    document.body.appendChild(mainSurface);
+
+    render(<ToastArea />);
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+
+    const toastContainer = screen
+      .getByText("Pro features available")
+      .closest(".fixed") as HTMLElement | null;
+
+    expect(toastContainer?.style.left).toBe("calc(50% + 0px)");
+    expect(toastContainer?.style.top).toBe("88px");
+  });
+
+  it("centers the left sidebar toast on the main content panel", () => {
+    const mainContentPanel = document.createElement("div");
+    mainContentPanel.setAttribute("data-main-content-panel", "");
+    vi.spyOn(mainContentPanel, "getBoundingClientRect").mockReturnValue({
+      bottom: 520,
+      height: 500,
+      left: 200,
+      right: 1_000,
+      top: 20,
+      width: 800,
+      x: 200,
+      y: 20,
+      toJSON: () => ({}),
+    });
+    document.body.appendChild(mainContentPanel);
+
     const mainSurface = document.createElement("div");
     mainSurface.setAttribute("data-chat-floating-anchor", "");
     vi.spyOn(mainSurface, "getBoundingClientRect").mockReturnValue({
       bottom: 520,
       height: 500,
-      left: 200,
-      right: 800,
+      left: 300,
+      right: 700,
       top: 20,
-      width: 600,
-      x: 200,
+      width: 400,
+      x: 300,
       y: 20,
       toJSON: () => ({}),
     });
@@ -135,7 +191,61 @@ describe("ToastArea", () => {
       .getByText("Pro features available")
       .closest(".fixed") as HTMLElement | null;
 
-    expect(toastContainer?.style.left).toBe("500px");
+    expect(toastContainer?.style.left).toBe("600px");
+    expect(toastContainer?.style.top).toBe("56px");
+  });
+
+  it("centers anchored transient toasts on the main content panel", () => {
+    const mainContentPanel = document.createElement("div");
+    mainContentPanel.setAttribute("data-main-content-panel", "");
+    vi.spyOn(mainContentPanel, "getBoundingClientRect").mockReturnValue({
+      bottom: 520,
+      height: 500,
+      left: 200,
+      right: 1_000,
+      top: 20,
+      width: 800,
+      x: 200,
+      y: 20,
+      toJSON: () => ({}),
+    });
+    document.body.appendChild(mainContentPanel);
+
+    const mainSurface = document.createElement("div");
+    mainSurface.setAttribute("data-chat-floating-anchor", "");
+    vi.spyOn(mainSurface, "getBoundingClientRect").mockReturnValue({
+      bottom: 520,
+      height: 500,
+      left: 300,
+      right: 700,
+      top: 20,
+      width: 400,
+      x: 300,
+      y: 20,
+      toJSON: () => ({}),
+    });
+    document.body.appendChild(mainSurface);
+
+    showTransientToast(
+      {
+        id: "transcription-language-warning",
+        description: "Model doesn't support all languages.",
+        anchor: "main-content-panel",
+      },
+      { durationMs: null },
+    );
+
+    render(<ToastArea />);
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+
+    const toastContainer = screen
+      .getByText("Model doesn't support all languages.")
+      .closest(".fixed") as HTMLElement | null;
+
+    expect(toastContainer?.style.left).toBe("600px");
     expect(toastContainer?.style.top).toBe("56px");
   });
 
@@ -177,7 +287,22 @@ describe("ToastArea", () => {
     expect(toastContainer?.style.top).toBe("88px");
   });
 
-  it("uses fallback placement immediately when left sidebar anchoring is disabled", () => {
+  it("preserves the main surface vertical anchor when left sidebar placement is disabled", () => {
+    const mainContentPanel = document.createElement("div");
+    mainContentPanel.setAttribute("data-main-content-panel", "");
+    vi.spyOn(mainContentPanel, "getBoundingClientRect").mockReturnValue({
+      bottom: 520,
+      height: 500,
+      left: 200,
+      right: 1_000,
+      top: 0,
+      width: 800,
+      x: 200,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    document.body.appendChild(mainContentPanel);
+
     const mainSurface = document.createElement("div");
     mainSurface.setAttribute("data-chat-floating-anchor", "");
     vi.spyOn(mainSurface, "getBoundingClientRect").mockReturnValue({
@@ -203,7 +328,7 @@ describe("ToastArea", () => {
       .getByText("Pro features available")
       .closest(".fixed") as HTMLElement | null;
 
-    expect(toastContainer?.style.left).toBe("500px");
+    expect(toastContainer?.style.left).toBe("600px");
     expect(toastContainer?.style.top).toBe("56px");
 
     rerender(<ToastArea />);

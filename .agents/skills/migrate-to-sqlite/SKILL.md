@@ -1,6 +1,8 @@
 ---
 name: migrate-to-sqlite
 description: Migrate a TinyBase table to SQLite. Use when asked to move a data domain (e.g. templates, vocabs) from the TinyBase store to the app SQLite database.
+metadata:
+  internal: true
 ---
 
 ## Status
@@ -13,14 +15,14 @@ TinyBase `settings` store is out of scope unless the plan is explicitly
 expanded to include it.
 
 - [x] `templates` — already Drizzle, no Phase 0 needed
-- [ ] `calendars`
+- [x] `calendars`
   - [x] Phase 0 reads (PR 2: `useCalendar`, `useEnabledCalendars`)
-  - [ ] Phase 0 writes — `services/calendar/ctx.ts` has a cross-domain
+  - [x] Phase 0 writes — `services/calendar/ctx.ts` has a cross-domain
         calendars+events transaction; lands with events PR
-  - [ ] Phase 1 — Rust migration + ops exist
-- [ ] `events`
-  - [ ] Phase 0
-  - [ ] Phase 1 — Rust migration + ops exist
+  - [x] Phase 1 — Rust migration + ops exist
+- [x] `events`
+  - [x] Phase 0
+  - [x] Phase 1 — Rust migration + ops exist
 - [ ] `sessions`
 - [ ] `transcripts`
 - [ ] `humans`
@@ -31,10 +33,13 @@ expanded to include it.
   - [ ] Phase 1
 - [ ] `mapping_session_participant`
 - [ ] `mapping_tag_session`
-- [ ] `mapping_mention`
+- [x] `mapping_mention`
 - [ ] `tags`
-- [ ] `chat_groups`
-- [ ] `chat_messages`
+- [x] `chat_groups`
+- [x] `chat_messages`
+- [ ] `session_key_facts`
+- [x] `tasks`
+- [x] `daily_notes`
   - [x] Phase 0 writes (partial) — `chat/store/*`
   - [ ] Phase 0 reads
   - [ ] Phase 1
@@ -141,6 +146,7 @@ stay the same, so consumer code doesn't change.
 Import `db` and `useDrizzleLiveQuery` from `~/db`, and schema tables/operators from `@hypr/db`.
 
 Live query results come from Rust `subscribe` as raw objects (not through the Drizzle driver), so `mapRows` must handle two things:
+
 - **JSON parsing** for JSON text columns (e.g. `sections_json`, `targets_json`).
 - **snake_case → camelCase mapping.** Live rows use the raw SQLite column names (`pin_order`, `targets_json`), while Drizzle's `$inferSelect` uses camelCase (`pinOrder`, `targetsJson`). Define a separate `<Domain>LiveRow` type with snake_case keys for `mapRows`, distinct from the Drizzle inferred type. See `TemplateLiveRow` in `apps/desktop/src/templates/queries.ts` for the pattern.
 

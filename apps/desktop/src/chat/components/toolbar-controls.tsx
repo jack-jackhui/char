@@ -1,5 +1,7 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import {
   ChevronDown,
+  History,
   MessageCircle,
   PanelRight,
   PictureInPicture2,
@@ -17,7 +19,10 @@ import {
 } from "@hypr/ui/components/ui/dropdown-menu";
 import { cn, formatDistanceToNow } from "@hypr/utils";
 
-import * as main from "~/store/tinybase/store/main";
+import {
+  type ChatGroupRecord,
+  useRecentChatGroups,
+} from "~/chat/store/queries";
 
 export function ChatToolbarControls({
   currentChatGroupId,
@@ -38,6 +43,7 @@ export function ChatToolbarControls({
   onSelectChat: (chatGroupId: string) => void;
   surface?: "light" | "dark";
 }) {
+  const { t } = useLingui();
   const isDark = surface === "dark";
   const isRightPanel = layout === "right-panel";
 
@@ -58,38 +64,46 @@ export function ChatToolbarControls({
       >
         <ChatActionButton
           icon={<Plus size={16} />}
-          label="New chat"
+          label={t`New chat`}
           onClick={onNewChat}
-          className={isDark ? darkToolbarButtonClassName : undefined}
+          className={
+            isDark ? darkToolbarButtonClassName : lightToolbarButtonClassName
+          }
         />
         {isRightPanel ? (
           <>
             <ChatActionButton
               icon={<PictureInPicture2 size={16} />}
-              label="Float chat"
+              label={t`Float chat`}
               onClick={onOpenFloating ?? (() => {})}
-              className={isDark ? darkToolbarButtonClassName : undefined}
+              className={
+                isDark
+                  ? darkToolbarButtonClassName
+                  : lightToolbarButtonClassName
+              }
             />
             <ChatActionButton
               icon={<X size={16} />}
-              label="Close chat"
+              label={t`Close chat`}
               onClick={onClose ?? (() => {})}
-              className={isDark ? darkToolbarButtonClassName : undefined}
+              className={
+                isDark
+                  ? darkToolbarButtonClassName
+                  : lightToolbarButtonClassName
+              }
             />
           </>
         ) : (
           <>
             <ChatActionButton
               icon={<PanelRight size={16} />}
-              label="Open in right panel"
+              label={t`Open in right panel`}
               onClick={onOpenRightPanel ?? (() => {})}
-              className={isDark ? darkToolbarButtonClassName : undefined}
-            />
-            <ChatActionButton
-              icon={<X size={16} />}
-              label="Close chat"
-              onClick={onClose ?? (() => {})}
-              className={isDark ? darkToolbarButtonClassName : undefined}
+              className={
+                isDark
+                  ? darkToolbarButtonClassName
+                  : lightToolbarButtonClassName
+              }
             />
           </>
         )}
@@ -99,7 +113,10 @@ export function ChatToolbarControls({
 }
 
 const darkToolbarButtonClassName =
-  "size-8 bg-transparent text-primary-foreground/60 hover:!bg-primary-foreground/7 hover:!text-primary-foreground focus-visible:!bg-primary-foreground/7 focus-visible:!text-primary-foreground active:!bg-primary-foreground/10";
+  "size-8 bg-transparent text-primary-foreground/60 hover:!bg-primary-foreground/14 hover:!text-primary-foreground focus-visible:!bg-primary-foreground/14 focus-visible:!text-primary-foreground active:!bg-primary-foreground/18";
+
+const lightToolbarButtonClassName =
+  "size-8 bg-transparent text-muted-foreground hover:!bg-muted/80 hover:!text-foreground focus-visible:!bg-muted/80 focus-visible:!text-foreground active:!bg-muted";
 
 function ChatActionButton({
   className,
@@ -134,51 +151,36 @@ function ChatGroups({
   onSelectChat: (chatGroupId: string) => void;
   surface?: "light" | "dark";
 }) {
+  const { t } = useLingui();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const isDark = surface === "dark";
 
-  const currentChatTitle = main.UI.useCell(
-    "chat_groups",
-    currentChatGroupId || "",
-    "title",
-    main.STORE_ID,
-  );
-  const recentChatGroupIds = main.UI.useSortedRowIds(
-    "chat_groups",
-    "created_at",
-    true,
-    0,
-    5,
-    main.STORE_ID,
-  );
+  const recentChatGroups = useRecentChatGroups(5);
 
   return (
     <DropdownMenu open={isDropdownOpen} onOpenChange={setIsDropdownOpen}>
       <DropdownMenuTrigger asChild>
         <Button
+          aria-label={t`Chat history`}
           variant="ghost"
+          size="sm"
           className={cn([
-            "group flex h-8 max-w-full min-w-0 justify-start gap-1.5 py-0 text-left",
-            "-ml-2 px-2",
+            "group -ml-2 h-8 w-auto shrink-0 gap-1.5 rounded-full px-2.5 py-0 transition-colors",
             isDark
-              ? "text-primary-foreground hover:bg-primary-foreground/7 hover:text-primary-foreground data-[state=open]:bg-primary-foreground/7 w-fit rounded-full"
-              : "text-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent w-fit rounded-full",
+              ? "text-primary-foreground/70 hover:bg-primary-foreground/14 hover:text-primary-foreground data-[state=open]:bg-primary-foreground/14 data-[state=open]:text-primary-foreground"
+              : "text-muted-foreground hover:bg-muted/80 hover:text-foreground data-[state=open]:bg-muted/80 data-[state=open]:text-foreground",
           ])}
         >
-          <h3
+          <History
             className={cn([
-              "max-w-64 min-w-0 truncate text-left font-medium",
-              isDark
-                ? "text-primary-foreground text-[15px]"
-                : "text-foreground text-[15px]",
+              "h-4 w-4",
+              isDark ? "text-primary-foreground/70" : "text-muted-foreground",
             ])}
-          >
-            {currentChatTitle || "Ask Anarlog AI anything"}
-          </h3>
+          />
           <ChevronDown
             className={cn([
               "h-3.5 w-3.5 shrink-0 transition-transform duration-200",
-              isDark ? "text-primary-foreground/60" : "text-muted-foreground",
+              isDark ? "text-primary-foreground/50" : "text-muted-foreground",
               isDropdownOpen && "rotate-180",
             ])}
           />
@@ -187,22 +189,24 @@ function ChatGroups({
       <DropdownMenuContent
         variant="app"
         align="start"
-        sideOffset={0}
-        className="w-72"
+        side="bottom"
+        sideOffset={4}
+        avoidCollisions={false}
+        className="w-72 max-w-[calc(100vw-2rem)]"
       >
-        <AppFloatingPanel className="flex flex-col gap-0.5 p-1.5">
+        <AppFloatingPanel className="max-h-80 overflow-y-auto p-1.5">
           <div className="px-2 py-1.5">
             <h4 className="text-muted-foreground text-[10px] font-semibold tracking-wider uppercase">
               Recent Chats
             </h4>
           </div>
-          {recentChatGroupIds.length > 0 ? (
+          {recentChatGroups.length > 0 ? (
             <div className="flex flex-col gap-0.5">
-              {recentChatGroupIds.map((groupId) => (
+              {recentChatGroups.map((chatGroup) => (
                 <ChatGroupItem
-                  key={groupId}
-                  groupId={groupId}
-                  isActive={groupId === currentChatGroupId}
+                  key={chatGroup.id}
+                  chatGroup={chatGroup}
+                  isActive={chatGroup.id === currentChatGroupId}
                   onSelect={(id) => {
                     onSelectChat(id);
                     setIsDropdownOpen(false);
@@ -213,7 +217,9 @@ function ChatGroups({
           ) : (
             <div className="px-3 py-6 text-center">
               <MessageCircle className="text-muted-foreground/70 mx-auto mb-1.5 h-6 w-6" />
-              <p className="text-muted-foreground text-xs">No recent chats</p>
+              <p className="text-muted-foreground text-xs">
+                <Trans>No recent chats</Trans>
+              </p>
             </div>
           )}
         </AppFloatingPanel>
@@ -223,22 +229,16 @@ function ChatGroups({
 }
 
 function ChatGroupItem({
-  groupId,
+  chatGroup,
   isActive,
   onSelect,
 }: {
-  groupId: string;
+  chatGroup: ChatGroupRecord;
   isActive: boolean;
   onSelect: (groupId: string) => void;
 }) {
-  const chatGroup = main.UI.useRow("chat_groups", groupId, main.STORE_ID);
-
-  if (!chatGroup) {
-    return null;
-  }
-
-  const formattedTime = chatGroup.created_at
-    ? formatDistanceToNow(new Date(chatGroup.created_at), {
+  const formattedTime = chatGroup.createdAt
+    ? formatDistanceToNow(new Date(chatGroup.createdAt), {
         addSuffix: true,
       })
     : "";
@@ -246,7 +246,7 @@ function ChatGroupItem({
   return (
     <Button
       variant="ghost"
-      onClick={() => onSelect(groupId)}
+      onClick={() => onSelect(chatGroup.id)}
       className={cn([
         "group h-auto w-full justify-start px-2.5 py-1.5",
         isActive

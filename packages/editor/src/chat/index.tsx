@@ -1,4 +1,5 @@
 import "prosemirror-view/style/prosemirror.css";
+import "../styles/prosemirror.css";
 
 import {
   ProseMirror,
@@ -10,7 +11,6 @@ import {
   chainCommands,
   createParagraphNear,
   deleteSelection,
-  exitCode,
   joinBackward,
   joinForward,
   liftEmptyBlock,
@@ -26,7 +26,6 @@ import { EditorState, Plugin, PluginKey } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { forwardRef, useImperativeHandle, useMemo, useRef } from "react";
 
-import "@hypr/tiptap/styles.css";
 import { cn } from "@hypr/utils";
 
 import { EditorErrorBoundary } from "../editor-error-boundary";
@@ -35,8 +34,11 @@ import {
   MentionNodeView,
   withNodeViewErrorBoundary,
 } from "../node-views";
-import { type PlaceholderFunction, placeholderPlugin } from "../plugins";
-import { dispatchEditorTransaction } from "../transaction-guard";
+import {
+  docChangeListenerPlugin,
+  type PlaceholderFunction,
+  placeholderPlugin,
+} from "../plugins";
 import {
   type MentionConfig,
   MentionSuggestion,
@@ -67,6 +69,7 @@ interface ChatEditorProps {
   initialContent?: JSONContent;
   mentionConfig?: MentionConfig;
   placeholder?: PlaceholderFunction;
+  submitShortcut?: "mod-enter" | "enter";
   onUpdate?: (json: JSONContent) => void;
   onSubmit?: () => void;
 }
@@ -171,6 +174,7 @@ export const ChatEditor = forwardRef<ChatEditorHandle, ChatEditorProps>(
       initialContent,
       mentionConfig,
       placeholder,
+      submitShortcut = "mod-enter",
       onUpdate,
       onSubmit,
     } = props;
@@ -207,31 +211,37 @@ export const ChatEditor = forwardRef<ChatEditorHandle, ChatEditorProps>(
       [],
     );
 
-    const plugins = useMemo(
-      () => [
+    const plugins = useMemo(() => {
+      const submitCommand = (state: EditorState) => {
+        if (mentionConfig && findMention(state, mentionConfig.trigger)) {
+          return false;
+        }
+        onSubmitRef.current?.();
+        return true;
+      };
+      const enterCommand =
+        submitShortcut === "enter"
+          ? submitCommand
+          : chainCommands(createParagraphNear, liftEmptyBlock, splitBlock);
+      const shiftEnterCommand =
+        submitShortcut === "enter"
+          ? chainCommands(createParagraphNear, liftEmptyBlock, splitBlock)
+          : undefined;
+
+      return [
         reactKeys(),
+        docChangeListenerPlugin((doc) => {
+          onUpdateRef.current?.(doc.toJSON() as JSONContent);
+        }),
         keymap({
           "Mod-z": undo,
           "Mod-Shift-z": redo,
           ...(!mac ? { "Mod-y": redo } : {}),
-          "Mod-Enter": (state: EditorState) => {
-            if (mentionConfig && findMention(state, mentionConfig.trigger)) {
-              return false;
-            }
-            onSubmitRef.current?.();
-            return true;
-          },
-          "Shift-Enter": chainCommands(exitCode, (state, dispatch) => {
-            if (dispatch) {
-              dispatch(
-                state.tr
-                  .replaceSelectionWith(chatSchema.nodes.hardBreak.create())
-                  .scrollIntoView(),
-              );
-            }
-            return true;
-          }),
-          Enter: chainCommands(createParagraphNear, liftEmptyBlock, splitBlock),
+          ...(submitShortcut === "mod-enter"
+            ? { "Mod-Enter": submitCommand }
+            : {}),
+          ...(shiftEnterCommand ? { "Shift-Enter": shiftEnterCommand } : {}),
+          Enter: enterCommand,
           Backspace: chainCommands(
             deleteSelection,
             joinBackward,
@@ -248,9 +258,8 @@ export const ChatEditor = forwardRef<ChatEditorHandle, ChatEditorProps>(
         placeholderPlugin(placeholder),
         ...(mentionConfig ? [mentionSkipPlugin()] : []),
         fileHandlerPlugin(),
-      ],
-      [mentionConfig, placeholder],
-    );
+      ];
+    }, [mentionConfig, placeholder, submitShortcut]);
 
     const defaultState = useMemo(() => {
       let doc: PMNode;
@@ -270,22 +279,13 @@ export const ChatEditor = forwardRef<ChatEditorHandle, ChatEditorProps>(
         <ProseMirror
           defaultState={defaultState}
           nodeViewComponents={nodeViews}
-          dispatchTransaction={function (this: EditorView, tr) {
-            dispatchEditorTransaction({
-              view: this,
-              transaction: tr,
-              onDocChanged: (view) => {
-                onUpdateRef.current?.(view.state.doc.toJSON() as JSONContent);
-              },
-            });
-          }}
           attributes={{
             spellCheck: "false",
             autoComplete: "off",
             autoCorrect: "off",
             autoCapitalize: "off",
             role: "textbox",
-            class: cn(className, "tiptap"),
+            class: cn(className, "prosemirror-editor"),
           }}
         >
           <ProseMirrorDoc />

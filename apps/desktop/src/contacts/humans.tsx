@@ -1,4 +1,6 @@
-import { StandardTabWrapper } from "~/shared/main";
+import { Trans } from "@lingui/react/macro";
+
+import { StandardContentWrapper } from "~/shared/main";
 import { type Tab } from "~/store/zustand/tabs";
 
 export function TabContentHuman({
@@ -7,8 +9,10 @@ export function TabContentHuman({
   tab: Extract<Tab, { type: "humans" }>;
 }) {
   return (
-    <StandardTabWrapper>
-      <div>Human</div>
-    </StandardTabWrapper>
+    <StandardContentWrapper>
+      <div>
+        <Trans>Human</Trans>
+      </div>
+    </StandardContentWrapper>
   );
 }

@@ -1,11 +1,13 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use owhisper_client::{
     AdapterKind, AquaVoiceAdapter, ArgmaxAdapter, AssemblyAIAdapter, BatchSttAdapter,
-    DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter, GladiaAdapter, HyprnoteAdapter,
-    MistralAdapter, OpenAIAdapter, PyannoteAdapter, SonioxAdapter,
+    CartesiaAdapter, DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter, GladiaAdapter,
+    HyprnoteAdapter, MistralAdapter, OpenAIAdapter, PyannoteAdapter, SonioxAdapter,
 };
+use owhisper_interface::batch_stream::BatchStreamEvent;
 use tracing::Instrument;
 
 use hypr_audio_chunking::AudioChunk;
@@ -15,8 +17,12 @@ use hypr_transcribe_core::{
 };
 
 use super::{BatchParams, BatchRunMode, BatchRunOutput, format_user_friendly_error, session_span};
+use crate::{BatchEvent, BatchRuntime};
 
-const SONIQO_PARAKEET_MAX_CHUNK_SAMPLES: usize = TARGET_SAMPLE_RATE as usize * 39 / 2;
+const SONIQO_PARAKEET_MAX_CHUNK_SAMPLES: usize = TARGET_SAMPLE_RATE as usize * 59 / 2;
+const SONIQO_PROGRESS_PLANNED: f64 = 0.05;
+const SONIQO_PROGRESS_RANGE: f64 = 0.90;
+const SONIQO_PROGRESS_MAX: f64 = 0.95;
 
 macro_rules! dispatch_batch {
     ($ak:expr, $params:expr, $lp:expr,
@@ -43,6 +49,7 @@ pub(super) async fn run_direct_batch_for_adapter_kind(
 ) -> crate::Result<BatchRunOutput> {
     dispatch_batch!(adapter_kind, params, listen_params, {
         Argmax => ArgmaxAdapter,
+        Cartesia => CartesiaAdapter,
         Deepgram => DeepgramAdapter,
         Soniox => SonioxAdapter,
         AssemblyAI => AssemblyAIAdapter,
@@ -102,6 +109,7 @@ async fn run_direct_batch<A: BatchSttAdapter>(
 }
 
 pub(super) async fn run_soniqo_batch(
+    runtime: Arc<dyn BatchRuntime>,
     params: BatchParams,
     listen_params: owhisper_interface::ListenParams,
 ) -> crate::Result<BatchRunOutput> {
@@ -132,19 +140,27 @@ pub(super) async fn run_soniqo_batch(
             .languages
             .first()
             .map(hypr_language::Language::bcp47_code);
+        let language_hint = soniqo_language_hint(language.as_deref());
         let language_label = language.as_deref().unwrap_or("auto").to_string();
+        let language_hint_label = language_hint.as_deref().unwrap_or("auto").to_string();
         let started_at = Instant::now();
 
         tracing::info!(
             hyprnote.stt.provider.name = "soniqo",
             hyprnote.stt.model = %model,
             hyprnote.stt.language = %language_label,
+            hyprnote.stt.language_hint = %language_hint_label,
             file.extension = %file_extension,
             "soniqo_batch_start"
         );
 
+        let session_id = params.session_id.clone();
         let transcribed = tokio::task::spawn_blocking(move || {
-            transcribe_soniqo_file(model, &file_path, language.as_deref())
+            let progress = SoniqoProgressReporter {
+                runtime,
+                session_id,
+            };
+            transcribe_soniqo_file(model, &file_path, language_hint.as_deref(), Some(&progress))
         })
         .await
         .map_err(|e| {
@@ -198,6 +214,7 @@ fn transcribe_soniqo_file(
     model: hypr_transcribe_soniqo::SoniqoModel,
     file_path: &str,
     language: Option<&str>,
+    progress: Option<&SoniqoProgressReporter>,
 ) -> std::result::Result<Vec<hypr_transcribe_soniqo::FileTranscript>, String> {
     let source = hypr_audio_utils::source_from_path(file_path).map_err(|e| e.to_string())?;
     let channel_count = u16::from(source.channels()).max(1) as usize;
@@ -217,14 +234,22 @@ fn transcribe_soniqo_file(
         "soniqo_audio_file_loaded"
     );
 
-    if channel_count <= 1 {
+    if channel_count <= 1 && !uses_resilient_soniqo_chunking(model) {
+        if let Some(progress) = progress {
+            progress.emit(SONIQO_PROGRESS_PLANNED);
+        }
         tracing::info!(
             hyprnote.stt.provider.name = "soniqo",
             hyprnote.stt.model = %model,
             "soniqo_single_channel_native_inference_start"
         );
         return hypr_transcribe_soniqo::transcribe_file(model, file_path, language)
-            .map(|transcript| vec![transcript])
+            .map(|transcript| {
+                if let Some(progress) = progress {
+                    progress.emit(SONIQO_PROGRESS_MAX);
+                }
+                vec![transcript]
+            })
             .map_err(|e| e.to_string());
     }
 
@@ -251,25 +276,124 @@ fn transcribe_soniqo_file(
         "soniqo_channels_prepared"
     );
 
-    channel_samples
+    let plans = channel_samples
         .into_iter()
         .enumerate()
-        .map(|(channel_index, samples)| {
-            transcribe_soniqo_channel(model, channel_index, &samples, language)
+        .map(|(channel_index, samples)| soniqo_channel_plan(model, channel_index, &samples))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let total_chunks = plans.iter().map(|plan| plan.chunks.len()).sum::<usize>();
+    let mut completed_chunks = 0usize;
+
+    if let Some(progress) = progress {
+        progress.emit(soniqo_batch_progress(0, total_chunks));
+    }
+
+    collect_soniqo_channel_transcripts(plans.into_iter().map(|plan| {
+        transcribe_soniqo_channel_chunks(model, plan, language, || {
+            completed_chunks += 1;
+            if let Some(progress) = progress {
+                progress.emit(soniqo_batch_progress(completed_chunks, total_chunks));
+            }
         })
-        .collect()
+    }))
 }
 
-fn transcribe_soniqo_channel(
+struct SoniqoProgressReporter {
+    runtime: Arc<dyn BatchRuntime>,
+    session_id: String,
+}
+
+impl SoniqoProgressReporter {
+    fn emit(&self, percentage: f64) {
+        self.runtime.emit(BatchEvent::BatchResponseStreamed {
+            session_id: self.session_id.clone(),
+            event: BatchStreamEvent::Progress {
+                percentage,
+                partial_text: None,
+            },
+        });
+    }
+}
+
+struct SoniqoChannelPlan {
+    channel_index: usize,
+    duration_seconds: f64,
+    chunks: Vec<AudioChunk>,
+}
+
+fn soniqo_language_hint(language: Option<&str>) -> Option<String> {
+    let language = language?.trim();
+    if language.is_empty() {
+        return None;
+    }
+
+    language
+        .split(['-', '_'])
+        .next()
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_lowercase())
+}
+
+fn uses_resilient_soniqo_chunking(model: hypr_transcribe_soniqo::SoniqoModel) -> bool {
+    matches!(model, hypr_transcribe_soniqo::SoniqoModel::ParakeetBatch)
+}
+
+fn soniqo_batch_progress(completed_chunks: usize, total_chunks: usize) -> f64 {
+    if total_chunks == 0 {
+        return SONIQO_PROGRESS_PLANNED;
+    }
+
+    let ratio = completed_chunks as f64 / total_chunks as f64;
+    (SONIQO_PROGRESS_PLANNED + ratio * SONIQO_PROGRESS_RANGE).min(SONIQO_PROGRESS_MAX)
+}
+
+fn collect_soniqo_channel_transcripts<I>(
+    transcripts: I,
+) -> std::result::Result<Vec<hypr_transcribe_soniqo::FileTranscript>, String>
+where
+    I: IntoIterator<Item = std::result::Result<hypr_transcribe_soniqo::FileTranscript, String>>,
+{
+    let mut output = Vec::new();
+    let mut successful_channels = 0usize;
+    let mut failed_channels = 0usize;
+
+    for transcript in transcripts {
+        match transcript {
+            Ok(transcript) => {
+                successful_channels += 1;
+                output.push(transcript);
+            }
+            Err(error) => {
+                failed_channels += 1;
+                tracing::warn!(
+                    hyprnote.stt.provider.name = "soniqo",
+                    error = %error,
+                    "soniqo_channel_transcription_failed"
+                );
+                output.push(hypr_transcribe_soniqo::FileTranscript::new(
+                    String::new(),
+                    0.05,
+                ));
+            }
+        }
+    }
+
+    if successful_channels == 0 && failed_channels > 0 {
+        return Err(format!(
+            "Soniqo failed to transcribe all {failed_channels} audio channel(s)."
+        ));
+    }
+
+    Ok(output)
+}
+
+fn soniqo_channel_plan(
     model: hypr_transcribe_soniqo::SoniqoModel,
     channel_index: usize,
     samples: &[f32],
-    language: Option<&str>,
-) -> std::result::Result<hypr_transcribe_soniqo::FileTranscript, String> {
+) -> std::result::Result<SoniqoChannelPlan, String> {
     let duration_seconds = channel_duration_sec(samples);
-    let chunks =
-        chunk_channel_audio::<hypr_audio_chunking::Error>(samples).map_err(|e| e.to_string())?;
-    let chunks = split_soniqo_native_chunks(model, chunks);
+    let chunks = soniqo_channel_chunks(model, samples)?;
     tracing::info!(
         hyprnote.stt.provider.name = "soniqo",
         hyprnote.stt.model = %model,
@@ -280,9 +404,26 @@ fn transcribe_soniqo_channel(
         "soniqo_channel_chunked"
     );
 
-    let mut texts = Vec::new();
+    Ok(SoniqoChannelPlan {
+        channel_index,
+        duration_seconds,
+        chunks,
+    })
+}
 
-    for (chunk_index, chunk) in chunks.into_iter().enumerate() {
+fn transcribe_soniqo_channel_chunks(
+    model: hypr_transcribe_soniqo::SoniqoModel,
+    plan: SoniqoChannelPlan,
+    language: Option<&str>,
+    mut on_chunk_completed: impl FnMut(),
+) -> std::result::Result<hypr_transcribe_soniqo::FileTranscript, String> {
+    let mut texts = Vec::new();
+    let mut transcript_chunks = Vec::new();
+    let mut successful_chunks = 0usize;
+    let mut failed_chunks = 0usize;
+    let channel_index = plan.channel_index;
+
+    for (chunk_index, chunk) in plan.chunks.into_iter().enumerate() {
         let chunk_duration_ms =
             (chunk.sample_end - chunk.sample_start) * 1000 / TARGET_SAMPLE_RATE as usize;
         let chunk_started_at = Instant::now();
@@ -298,9 +439,14 @@ fn transcribe_soniqo_channel(
             "soniqo_chunk_native_inference_start"
         );
 
-        let text = transcribe_soniqo_samples(model, &chunk.samples, language)
-            .map_err(|e| {
-                tracing::error!(
+        let text = match transcribe_soniqo_samples(model, &chunk.samples, language) {
+            Ok(transcript) => {
+                successful_chunks += 1;
+                transcript.text
+            }
+            Err(e) => {
+                failed_chunks += 1;
+                tracing::warn!(
                     hyprnote.stt.provider.name = "soniqo",
                     hyprnote.stt.model = %model,
                     channel.index = channel_index,
@@ -309,9 +455,11 @@ fn transcribe_soniqo_channel(
                     error = %e,
                     "soniqo_chunk_native_inference_failed"
                 );
-                e
-            })?
-            .text;
+                on_chunk_completed();
+                continue;
+            }
+        };
+        on_chunk_completed();
 
         tracing::info!(
             hyprnote.stt.provider.name = "soniqo",
@@ -326,13 +474,43 @@ fn transcribe_soniqo_channel(
         let text = text.trim();
         if !text.is_empty() {
             texts.push(text.to_string());
+            transcript_chunks.push(hypr_transcribe_soniqo::FileTranscriptChunk {
+                text: text.to_string(),
+                start_seconds: chunk.sample_start as f64 / TARGET_SAMPLE_RATE as f64,
+                duration_seconds: (chunk.sample_end - chunk.sample_start) as f64
+                    / TARGET_SAMPLE_RATE as f64,
+            });
         }
     }
 
-    Ok(hypr_transcribe_soniqo::FileTranscript {
-        text: texts.join(" "),
-        duration_seconds,
-    })
+    if successful_chunks == 0 && failed_chunks > 0 {
+        return Err(format!(
+            "Soniqo failed to transcribe all {failed_chunks} chunk(s) for channel {channel_index}."
+        ));
+    }
+
+    if failed_chunks > 0 {
+        tracing::warn!(
+            hyprnote.stt.provider.name = "soniqo",
+            hyprnote.stt.model = %model,
+            channel.index = channel_index,
+            chunk.success_count = successful_chunks,
+            chunk.failed_count = failed_chunks,
+            "soniqo_channel_completed_with_chunk_failures"
+        );
+    }
+
+    if transcript_chunks.is_empty() {
+        return Ok(hypr_transcribe_soniqo::FileTranscript::new(
+            texts.join(" "),
+            plan.duration_seconds,
+        ));
+    }
+
+    Ok(hypr_transcribe_soniqo::FileTranscript::from_chunks(
+        transcript_chunks,
+        plan.duration_seconds,
+    ))
 }
 
 fn transcribe_soniqo_samples(
@@ -363,37 +541,26 @@ fn transcribe_soniqo_samples(
     hypr_transcribe_soniqo::transcribe_file(model, file.path(), language).map_err(|e| e.to_string())
 }
 
-fn split_soniqo_native_chunks(
+fn soniqo_channel_chunks(
     model: hypr_transcribe_soniqo::SoniqoModel,
-    chunks: Vec<AudioChunk>,
-) -> Vec<AudioChunk> {
-    let max_samples = match model {
-        hypr_transcribe_soniqo::SoniqoModel::ParakeetBatch => SONIQO_PARAKEET_MAX_CHUNK_SAMPLES,
-        _ => return chunks,
-    };
-
-    chunks
-        .into_iter()
-        .flat_map(|chunk| split_audio_chunk(chunk, max_samples))
-        .collect()
-}
-
-fn split_audio_chunk(chunk: AudioChunk, max_samples: usize) -> Vec<AudioChunk> {
-    if chunk.samples.len() <= max_samples {
-        return vec![chunk];
+    samples: &[f32],
+) -> std::result::Result<Vec<AudioChunk>, String> {
+    if model == hypr_transcribe_soniqo::SoniqoModel::ParakeetBatch {
+        return Ok(split_audio_samples(
+            samples,
+            SONIQO_PARAKEET_MAX_CHUNK_SAMPLES,
+        ));
     }
 
-    let AudioChunk {
-        samples,
-        sample_start,
-        ..
-    } = chunk;
+    chunk_channel_audio::<hypr_audio_chunking::Error>(samples).map_err(|e| e.to_string())
+}
 
+fn split_audio_samples(samples: &[f32], max_samples: usize) -> Vec<AudioChunk> {
     samples
         .chunks(max_samples)
         .enumerate()
         .map(|(index, window)| {
-            let sample_start = sample_start + index * max_samples;
+            let sample_start = index * max_samples;
             let sample_end = sample_start + window.len();
             AudioChunk {
                 samples: window.to_vec(),
@@ -452,41 +619,110 @@ mod tests {
     }
 
     #[test]
-    fn splits_parakeet_chunks_below_largest_coreml_shape() {
-        let sample_start = TARGET_SAMPLE_RATE as usize * 4;
-        let oversized = SONIQO_PARAKEET_MAX_CHUNK_SAMPLES + TARGET_SAMPLE_RATE as usize;
-        let chunks = split_soniqo_native_chunks(
-            hypr_transcribe_soniqo::SoniqoModel::ParakeetBatch,
-            vec![AudioChunk {
-                samples: vec![0.0; oversized],
-                sample_start,
-                sample_end: sample_start + oversized,
-            }],
-        );
+    fn parakeet_batch_uses_fixed_audio_windows() {
+        let samples =
+            vec![0.0; SONIQO_PARAKEET_MAX_CHUNK_SAMPLES * 2 + TARGET_SAMPLE_RATE as usize];
+        let chunks =
+            soniqo_channel_chunks(hypr_transcribe_soniqo::SoniqoModel::ParakeetBatch, &samples)
+                .unwrap();
 
-        assert_eq!(chunks.len(), 2);
-        assert_eq!(chunks[0].sample_start, sample_start);
-        assert_eq!(
-            chunks[0].sample_end,
-            sample_start + SONIQO_PARAKEET_MAX_CHUNK_SAMPLES
-        );
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks[0].sample_start, 0);
+        assert_eq!(chunks[0].sample_end, SONIQO_PARAKEET_MAX_CHUNK_SAMPLES);
         assert_eq!(chunks[1].sample_start, chunks[0].sample_end);
-        assert_eq!(chunks[1].samples.len(), TARGET_SAMPLE_RATE as usize);
+        assert_eq!(chunks[1].sample_end, SONIQO_PARAKEET_MAX_CHUNK_SAMPLES * 2);
+        assert_eq!(chunks[2].sample_start, chunks[1].sample_end);
+        assert_eq!(chunks[2].samples.len(), TARGET_SAMPLE_RATE as usize);
     }
 
     #[test]
-    fn leaves_non_parakeet_chunks_unchanged() {
-        let oversized = SONIQO_PARAKEET_MAX_CHUNK_SAMPLES + TARGET_SAMPLE_RATE as usize;
-        let chunks = split_soniqo_native_chunks(
-            hypr_transcribe_soniqo::SoniqoModel::Omnilingual,
-            vec![AudioChunk {
-                samples: vec![0.0; oversized],
-                sample_start: 0,
-                sample_end: oversized,
-            }],
-        );
+    fn parakeet_batch_window_bounds_force_coreml_shape_3000() {
+        let minimum_mel_frames = TARGET_SAMPLE_RATE as usize * 20 / 160 + 1;
+        let maximum_mel_frames = SONIQO_PARAKEET_MAX_CHUNK_SAMPLES / 160 + 1;
 
-        assert_eq!(chunks.len(), 1);
-        assert_eq!(chunks[0].samples.len(), oversized);
+        assert!(minimum_mel_frames > 2000);
+        assert!(maximum_mel_frames <= 3000);
+    }
+
+    #[test]
+    fn soniqo_language_hint_uses_base_language_code() {
+        assert_eq!(soniqo_language_hint(Some("de-DE")).as_deref(), Some("de"));
+        assert_eq!(soniqo_language_hint(Some("en_US")).as_deref(), Some("en"));
+        assert_eq!(soniqo_language_hint(Some(" fr ")).as_deref(), Some("fr"));
+        assert_eq!(soniqo_language_hint(Some("")).as_deref(), None);
+        assert_eq!(soniqo_language_hint(None).as_deref(), None);
+    }
+
+    #[test]
+    fn parakeet_batch_uses_resilient_chunking() {
+        assert!(uses_resilient_soniqo_chunking(
+            hypr_transcribe_soniqo::SoniqoModel::ParakeetBatch
+        ));
+        assert!(!uses_resilient_soniqo_chunking(
+            hypr_transcribe_soniqo::SoniqoModel::Omnilingual
+        ));
+    }
+
+    #[test]
+    fn soniqo_progress_starts_after_chunk_planning() {
+        assert_eq!(soniqo_batch_progress(0, 10), SONIQO_PROGRESS_PLANNED);
+        assert_eq!(soniqo_batch_progress(0, 0), SONIQO_PROGRESS_PLANNED);
+    }
+
+    #[test]
+    fn soniqo_progress_caps_before_completion() {
+        assert!((soniqo_batch_progress(5, 10) - 0.5).abs() < 1e-9);
+        assert_eq!(soniqo_batch_progress(10, 10), SONIQO_PROGRESS_MAX);
+        assert_eq!(soniqo_batch_progress(11, 10), SONIQO_PROGRESS_MAX);
+    }
+
+    #[test]
+    fn collect_soniqo_channel_transcripts_keeps_channel_slots() {
+        let transcripts = collect_soniqo_channel_transcripts([
+            Ok(hypr_transcribe_soniqo::FileTranscript::new(
+                "hello".to_string(),
+                1.0,
+            )),
+            Err("native chunk failed".to_string()),
+        ])
+        .unwrap();
+
+        assert_eq!(transcripts.len(), 2);
+        assert_eq!(transcripts[0].text, "hello");
+        assert_eq!(transcripts[1].text, "");
+    }
+
+    #[test]
+    fn collect_soniqo_channel_transcripts_preserves_later_channel_index() {
+        let transcripts = collect_soniqo_channel_transcripts([
+            Err("first failed".to_string()),
+            Ok(hypr_transcribe_soniqo::FileTranscript::new(
+                "system audio".to_string(),
+                1.0,
+            )),
+        ])
+        .unwrap();
+
+        let response = hypr_transcribe_soniqo::batch_response_from_channels(
+            hypr_transcribe_soniqo::SoniqoModel::ParakeetBatch,
+            transcripts,
+        );
+        let alternative = &response.results.channels[1].alternatives[0];
+
+        assert_eq!(response.results.channels.len(), 2);
+        assert_eq!(response.results.channels[0].alternatives[0].transcript, "");
+        assert_eq!(alternative.transcript, "system audio");
+        assert_eq!(alternative.words[0].channel, 1);
+    }
+
+    #[test]
+    fn collect_soniqo_channel_transcripts_errors_when_all_channels_fail() {
+        let error = collect_soniqo_channel_transcripts([
+            Err("first failed".to_string()),
+            Err("second failed".to_string()),
+        ])
+        .unwrap_err();
+
+        assert_eq!(error, "Soniqo failed to transcribe all 2 audio channel(s).");
     }
 }

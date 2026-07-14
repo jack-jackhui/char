@@ -1,3 +1,4 @@
+import { Trans, useLingui } from "@lingui/react/macro";
 import { platform } from "@tauri-apps/plugin-os";
 import {
   AudioLinesIcon,
@@ -5,10 +6,11 @@ import {
   BellIcon,
   BookText,
   CalendarIcon,
-  DatabaseIcon,
+  CogIcon,
   LockIcon,
-  SmartphoneIcon,
+  SlidersHorizontalIcon,
   SparklesIcon,
+  type LucideIcon,
   UserIcon,
   UsersIcon,
 } from "lucide-react";
@@ -21,44 +23,17 @@ import { CustomSidebarHeader } from "./custom-sidebar-header";
 import { type SettingsTab, useTabs } from "~/store/zustand/tabs";
 
 type SettingsNavItem =
-  | { id: SettingsTab; label: string; icon: typeof SmartphoneIcon }
+  | { id: SettingsTab; label: string; icon: LucideIcon }
   | {
       action: "open-templates" | "open-calendar" | "open-contacts";
       label: string;
-      icon: typeof SmartphoneIcon;
+      icon: LucideIcon;
     };
 
 type SettingsNavGroup = { label: string; items: SettingsNavItem[] };
 
-function getBaseGroups(): SettingsNavGroup[] {
-  const aiItems: SettingsNavItem[] = [
-    { id: "transcription", label: "Transcription", icon: AudioLinesIcon },
-    { id: "intelligence", label: "Intelligence", icon: SparklesIcon },
-    {
-      action: "open-templates",
-      label: "Templates",
-      icon: BookText,
-    },
-  ];
-
-  return [
-    {
-      label: "General",
-      items: [
-        { id: "app", label: "App", icon: SmartphoneIcon },
-        { id: "data", label: "Data", icon: DatabaseIcon },
-        { id: "account", label: "Account", icon: UserIcon },
-        { id: "notifications", label: "Notifications", icon: BellIcon },
-      ],
-    },
-    {
-      label: "AI",
-      items: aiItems,
-    },
-  ];
-}
-
 export function SettingsNav() {
+  const { t } = useLingui();
   const currentTab = useTabs((state) => state.currentTab);
   const openNew = useTabs((state) => state.openNew);
   const updateSettingsTabState = useTabs(
@@ -89,30 +64,60 @@ export function SettingsNav() {
     openNew({ type: "contacts", state: { selected: null } });
   }, [openNew]);
 
-  const groups = getBaseGroups();
+  const groups: SettingsNavGroup[] = [
+    {
+      label: t`General`,
+      items: [
+        { id: "app", label: t`App`, icon: CogIcon },
+        { id: "account", label: t`Account`, icon: UserIcon },
+        { id: "notifications", label: t`Notifications`, icon: BellIcon },
+      ],
+    },
+    {
+      label: t`Context`,
+      items: [
+        {
+          action: "open-calendar",
+          label: t`Calendar`,
+          icon: CalendarIcon,
+        },
+        {
+          action: "open-contacts",
+          label: t`Contacts`,
+          icon: UsersIcon,
+        },
+        {
+          action: "open-templates",
+          label: t`Templates`,
+          icon: BookText,
+        },
+      ],
+    },
+    {
+      label: "AI",
+      items: [
+        { id: "transcription", label: t`Transcription`, icon: AudioLinesIcon },
+        { id: "intelligence", label: t`Intelligence`, icon: SparklesIcon },
+        {
+          id: "personalization",
+          label: t`Personalization`,
+          icon: SlidersHorizontalIcon,
+        },
+      ],
+    },
+  ];
   const isMacos = platform() === "macos";
   if (isMacos) {
     groups[0].items.push({
       id: "permissions" as const,
-      label: "Permissions",
+      label: t`Permissions`,
       icon: LockIcon,
     });
   }
 
-  groups[0].items.push({
-    action: "open-calendar",
-    label: "Calendar",
-    icon: CalendarIcon,
-  });
-  groups[0].items.push({
-    action: "open-contacts",
-    label: "Contacts",
-    icon: UsersIcon,
-  });
-
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <CustomSidebarHeader title="Settings" />
+      <CustomSidebarHeader title={<Trans>Settings</Trans>} />
       <div className="scrollbar-hide flex-1 overflow-y-auto">
         <div className="flex flex-col gap-4 pb-2">
           {groups.map((group) => (
@@ -148,10 +153,12 @@ export function SettingsNav() {
                         : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground",
                     ])}
                   >
-                    <item.icon size={15} />
-                    <span>{item.label}</span>
+                    <item.icon size={15} className="shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {item.label}
+                    </span>
                     {!isSettingsItem ? (
-                      <ArrowUpRightIcon size={13} className="ml-auto" />
+                      <ArrowUpRightIcon size={13} className="shrink-0" />
                     ) : null}
                   </button>
                 );

@@ -3,7 +3,7 @@
 [build]
 command = "VITE_APP_VERSION=$COMMIT_REF pnpm -F @hypr/web build"
 publish = "apps/web/dist/client"
-ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF apps/web packages/api-client packages/changelog packages/tiptap packages/ui packages/utils package.json pnpm-lock.yaml"
+ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF apps/web packages/api-client packages/changelog packages/ui packages/utils package.json pnpm-lock.yaml"
 
 [build.environment]
 VITE_APP_URL = "https://anarlog.so"
@@ -17,6 +17,59 @@ remote_images = [
   "https://hyprnote\\.com/.*",
   "https://ijoptyyjrfqwaqhyxkxj\\.supabase\\.co/.*",
 ]
+
+# Anarlog documentation and agent discovery
+[[redirects]]
+from = "/skill"
+to = "/skill.md"
+status = 301
+force = true
+
+[[redirects]]
+from = "/skill.md"
+to = "https://docs.anarlog.so/skill.md"
+status = 200
+force = true
+headers = { Origin = "docs.anarlog.so" }
+
+[[redirects]]
+from = "/skills"
+to = "https://docs.anarlog.so/agents/skills"
+status = 301
+force = true
+
+[[redirects]]
+from = "/.well-known/skills/*"
+to = "https://docs.anarlog.so/.well-known/skills/:splat"
+status = 200
+force = true
+headers = { Origin = "docs.anarlog.so" }
+
+[[redirects]]
+from = "/.well-known/agent-skills/*"
+to = "https://docs.anarlog.so/.well-known/agent-skills/:splat"
+status = 200
+force = true
+headers = { Origin = "docs.anarlog.so" }
+
+[[redirects]]
+from = "/.well-known/vercel/*"
+to = "https://docs.anarlog.so/.well-known/vercel/:splat"
+status = 200
+force = true
+headers = { Origin = "docs.anarlog.so" }
+
+[[redirects]]
+from = "/docs"
+to = "https://docs.anarlog.so"
+status = 301
+force = true
+
+[[redirects]]
+from = "/docs/*"
+to = "https://docs.anarlog.so/:splat"
+status = 301
+force = true
 
 # Domain migration: hyprnote.com -> char.com (301 for SEO)
 # Exclude /admin, /app, /api, /webhook from redirects.
@@ -66,7 +119,7 @@ force = true
 
 [[redirects]]
 from = "https://hyprnote.com/legal/*"
-to = "https://char.com/legal/:splat"
+to = "https://anarlog.so/:splat"
 status = 301
 force = true
 
@@ -203,7 +256,7 @@ status = 301
 force = true
 
 # Domain migration: char.com -> anarlog.so (301 for SEO)
-# Char is shut down except for /blog/* and /legal/* which redirect to anarlog.so
+# Char is shut down except for /blog/* and root legal pages which redirect to anarlog.so
 
 [[redirects]]
 from = "https://char.com/blog/*"
@@ -218,13 +271,43 @@ status = 301
 force = true
 
 [[redirects]]
+from = "/legal/*"
+to = "/:splat"
+status = 301
+force = true
+
+[[redirects]]
 from = "https://char.com/legal/*"
-to = "https://anarlog.so/legal/:splat"
+to = "https://anarlog.so/:splat"
 status = 301
 force = true
 
 [[redirects]]
 from = "https://www.char.com/legal/*"
-to = "https://anarlog.so/legal/:splat"
+to = "https://anarlog.so/:splat"
+status = 301
+force = true
+
+[[redirects]]
+from = "https://char.com/privacy"
+to = "https://anarlog.so/privacy"
+status = 301
+force = true
+
+[[redirects]]
+from = "https://www.char.com/privacy"
+to = "https://anarlog.so/privacy"
+status = 301
+force = true
+
+[[redirects]]
+from = "https://char.com/terms"
+to = "https://anarlog.so/terms"
+status = 301
+force = true
+
+[[redirects]]
+from = "https://www.char.com/terms"
+to = "https://anarlog.so/terms"
 status = 301
 force = true

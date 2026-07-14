@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { cn } from "@hypr/utils";
@@ -24,16 +24,23 @@ import {
   isConfiguredSttModel,
   isHyprnoteCloudSttModel,
 } from "~/stt/capabilities";
+import { useListener } from "~/stt/contexts";
 
 type ToastAreaPlacement = "default" | "left-sidebar";
 type ToastAreaPosition = {
   left: number | string;
   top: number;
 };
+type ElementRect = {
+  left: number;
+  top: number;
+  width: number;
+};
 
 const DEFAULT_TOP_OFFSET_PX = 56;
 const LEFT_SIDEBAR_TOP_OFFSET_PX = 36;
 const MAIN_SURFACE_SELECTOR = "[data-chat-floating-anchor]";
+const MAIN_CONTENT_PANEL_SELECTOR = "[data-main-content-panel]";
 
 export function ToastArea({
   placement = "default",
@@ -44,9 +51,8 @@ export function ToastArea({
   const { dismissToast, isDismissed } = useDismissedToasts();
   const shouldShowToast = useShouldShowToast();
   const contentOffset = useMainContentCenterOffset();
-  const mainSurfacePosition = useMainSurfaceToastPosition(
-    placement === "left-sidebar",
-  );
+  const mainSurfaceRect = useElementRect(MAIN_SURFACE_SELECTOR);
+  const mainContentPanelRect = useElementRect(MAIN_CONTENT_PANEL_SELECTOR);
   const {
     hasActiveDownload,
     downloadProgress,
@@ -92,6 +98,16 @@ export function ToastArea({
     currentTab.state?.tab === "transcription";
   const isAiIntelligenceTabActive =
     currentTab?.type === "settings" && currentTab.state?.tab === "intelligence";
+  const activeTranscriptSessionId =
+    currentTab?.type === "sessions" &&
+    currentTab.state.view?.type === "transcript"
+      ? currentTab.id
+      : null;
+  const isBatchTranscribingInActiveTranscriptTab = useListener((state) =>
+    activeTranscriptSessionId
+      ? state.getSessionMode(activeTranscriptSessionId) === "running_batch"
+      : false,
+  );
 
   const openNew = useTabs((state) => state.openNew);
   const updateSettingsTabState = useTabs(
@@ -134,6 +150,7 @@ export function ToastArea({
         hasProLlmConfigured,
         isAiTranscriptionTabActive,
         isAiIntelligenceTabActive,
+        isBatchTranscribingInActiveTranscriptTab,
         hasActiveDownload,
         downloadProgress,
         downloadingModel,
@@ -153,6 +170,7 @@ export function ToastArea({
       hasProLlmConfigured,
       isAiTranscriptionTabActive,
       isAiIntelligenceTabActive,
+      isBatchTranscribingInActiveTranscriptTab,
       hasActiveDownload,
       downloadProgress,
       downloadingModel,
@@ -211,8 +229,12 @@ export function ToastArea({
     transientToast,
   ]);
 
-  const displayToast = transientToast ?? devtoolsToast ?? currentToast;
+  const registryPriorityToast =
+    currentToast?.id === "downloading-model" ? currentToast : null;
+  const displayToast =
+    registryPriorityToast ?? transientToast ?? devtoolsToast ?? currentToast;
   const displayToastKey =
+    registryPriorityToast?.id ??
     transientToast?.key ??
     (devtoolsPreview && devtoolsToast
       ? `${devtoolsToast.id}:${devtoolsPreview.key}`
@@ -220,11 +242,13 @@ export function ToastArea({
 
   const dismissAction = displayToast?.dismissible ? handleDismiss : undefined;
   const position =
-    mainSurfacePosition ??
-    getFallbackPosition({
+    getMainSurfacePosition({
+      anchor: displayToast?.anchor,
       contentOffset,
+      mainContentPanelRect,
+      mainSurfaceRect,
       placement,
-    });
+    }) ?? getFallbackPosition({ contentOffset, placement });
 
   if (!shouldShowToast || !displayToast) {
     return null;
@@ -308,51 +332,94 @@ function useMainContentCenterOffset() {
   return contentOffset;
 }
 
-function useMainSurfaceToastPosition(enabled: boolean) {
-  const [position, setPosition] = useState<ToastAreaPosition | null>(null);
+function useElementRect(selector: string) {
+  const [rect, setRect] = useState<ElementRect | null>(null);
 
-  useEffect(() => {
-    if (!enabled) {
-      setPosition(null);
-      return;
-    }
+  useMountEffect(() => {
+    let observedElement: Element | null = null;
 
-    const computePosition = () => {
-      const mainSurface = document.querySelector(MAIN_SURFACE_SELECTOR);
-      if (!mainSurface) {
-        setPosition(null);
+    const computeRect = () => {
+      const element = document.querySelector(selector);
+      if (!element) {
+        setRect(null);
         return;
       }
 
-      const rect = mainSurface.getBoundingClientRect();
-      setPosition({
-        left: rect.left + rect.width / 2,
-        top: rect.top + LEFT_SIDEBAR_TOP_OFFSET_PX,
-      });
+      const rect = element.getBoundingClientRect();
+      setRect({ left: rect.left, top: rect.top, width: rect.width });
     };
-
-    computePosition();
-    window.addEventListener("resize", computePosition);
-    window.addEventListener("scroll", computePosition, true);
 
     const resizeObserver =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(computePosition)
+        ? new ResizeObserver(computeRect)
+        : null;
+    const observeElement = () => {
+      const element = document.querySelector(selector);
+      if (element === observedElement) {
+        return;
+      }
+
+      resizeObserver?.disconnect();
+      observedElement = element;
+
+      if (element) {
+        resizeObserver?.observe(element);
+      }
+    };
+    const mutationObserver =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver(() => {
+            observeElement();
+            computeRect();
+          })
         : null;
 
-    const mainSurface = document.querySelector(MAIN_SURFACE_SELECTOR);
-    if (mainSurface) {
-      resizeObserver?.observe(mainSurface);
-    }
+    observeElement();
+    computeRect();
+    window.addEventListener("resize", computeRect);
+    window.addEventListener("scroll", computeRect, true);
+    mutationObserver?.observe(document.body, {
+      childList: true,
+      subtree: true,
+    });
 
     return () => {
-      window.removeEventListener("resize", computePosition);
-      window.removeEventListener("scroll", computePosition, true);
+      window.removeEventListener("resize", computeRect);
+      window.removeEventListener("scroll", computeRect, true);
       resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
     };
-  }, [enabled]);
+  });
 
-  return enabled ? position : null;
+  return rect;
+}
+
+function getMainSurfacePosition({
+  anchor,
+  contentOffset,
+  mainContentPanelRect,
+  mainSurfaceRect,
+  placement,
+}: {
+  anchor?: "main-content-panel";
+  contentOffset: number;
+  mainContentPanelRect: ElementRect | null;
+  mainSurfaceRect: ElementRect | null;
+  placement: ToastAreaPlacement;
+}): ToastAreaPosition | null {
+  const verticalAnchorRect = mainSurfaceRect ?? mainContentPanelRect;
+  const horizontalAnchorRect = mainContentPanelRect ?? mainSurfaceRect;
+  if (!verticalAnchorRect || !horizontalAnchorRect) {
+    return null;
+  }
+
+  return {
+    left:
+      anchor === "main-content-panel" || placement === "left-sidebar"
+        ? horizontalAnchorRect.left + horizontalAnchorRect.width / 2
+        : `calc(50% + ${contentOffset}px)`,
+    top: verticalAnchorRect.top + LEFT_SIDEBAR_TOP_OFFSET_PX,
+  };
 }
 
 function getFallbackPosition({

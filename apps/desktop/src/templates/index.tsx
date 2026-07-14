@@ -1,6 +1,6 @@
 import { TemplateView } from "./template-body";
 
-import { StandardTabWrapper } from "~/shared/main";
+import { StandardContentWrapper } from "~/shared/main";
 import { type Tab } from "~/store/zustand/tabs";
 
 export { parseWebTemplates } from "./codec";
@@ -11,6 +11,8 @@ export {
   useUserTemplates,
 } from "./queries";
 export type { UserTemplate, UserTemplateDraft } from "./queries";
+export { DEFAULT_TEMPLATE_ICON, TemplateIconGlyph } from "./template-icon";
+export type { TemplateIcon } from "./template-icon";
 export {
   filterWebTemplatesAgainstUserTemplates,
   getTemplateCreatorLabel,
@@ -24,8 +26,8 @@ export function TabContentTemplate({
   tab: Extract<Tab, { type: "templates" }>;
 }) {
   return (
-    <StandardTabWrapper>
+    <StandardContentWrapper>
       <TemplateView tab={tab} />
-    </StandardTabWrapper>
+    </StandardContentWrapper>
   );
 }

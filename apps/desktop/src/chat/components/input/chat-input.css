@@ -1,21 +1,72 @@
 [data-chat-input-surface="elevated"] {
-  background-color: hsl(var(--accent));
-  color: hsl(var(--accent-foreground));
+  background-color: hsl(var(--card));
+  color: hsl(var(--card-foreground));
 }
 
-.dark [data-chat-input-surface="elevated"] .chat-input-editor.tiptap,
-.dark [data-chat-input-surface="elevated"] .chat-input-editor.tiptap p,
-[data-chat-input-surface="elevated"] .chat-input-editor.tiptap,
-[data-chat-input-surface="elevated"] .chat-input-editor.tiptap p {
-  color: hsl(var(--accent-foreground)) !important;
-  caret-color: hsl(var(--accent-foreground));
+[data-chat-input-surface="floating"] .chat-input-editor.prosemirror-editor,
+[data-chat-input-surface="floating"] .chat-input-editor.prosemirror-editor p {
+  caret-color: hsl(var(--card-foreground));
+  color: hsl(var(--card-foreground)) !important;
+  line-height: 20px;
+  margin-bottom: 0;
+  min-height: 20px !important;
+  padding: 0 !important;
+}
+
+[data-chat-input-surface="floating"] .chat-input-editor.prosemirror-editor {
+  padding-right: 42px !important;
+  scrollbar-color: hsl(var(--muted-foreground) / 0.22) transparent;
+}
+
+[data-chat-input-surface="floating"]
+  .chat-input-editor.prosemirror-editor::-webkit-scrollbar {
+  width: 6px;
+}
+
+[data-chat-input-surface="floating"]
+  .chat-input-editor.prosemirror-editor::-webkit-scrollbar-track {
+  background: transparent;
+  margin-bottom: 36px;
+}
+
+[data-chat-input-surface="floating"]
+  .chat-input-editor.prosemirror-editor::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.22);
+  border-radius: 999px;
+}
+
+[data-chat-input-surface="floating"]
+  .chat-input-editor.prosemirror-editor::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.32);
+}
+
+[data-chat-input-surface="floating"]
+  .chat-input-editor.prosemirror-editor
+  .is-editor-empty:first-child::before,
+[data-chat-input-surface="floating"]
+  .chat-input-editor.prosemirror-editor
+  .is-empty::before {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.dark
+  [data-chat-input-surface="elevated"]
+  .chat-input-editor.prosemirror-editor,
+.dark
+  [data-chat-input-surface="elevated"]
+  .chat-input-editor.prosemirror-editor
+  p,
+[data-chat-input-surface="elevated"] .chat-input-editor.prosemirror-editor,
+[data-chat-input-surface="elevated"] .chat-input-editor.prosemirror-editor p {
+  color: hsl(var(--card-foreground)) !important;
+  caret-color: hsl(var(--card-foreground));
 }
 
 [data-chat-input-surface="elevated"]
-  .chat-input-editor.tiptap
+  .chat-input-editor.prosemirror-editor
   .is-editor-empty:first-child::before,
 [data-chat-input-surface="elevated"]
-  .chat-input-editor.tiptap
+  .chat-input-editor.prosemirror-editor
   .is-empty::before {
   color: hsl(var(--muted-foreground)) !important;
 }

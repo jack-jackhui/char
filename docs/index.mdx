@@ -1,0 +1,32 @@
+---
+title: "Anarlog documentation"
+description: "Use Anarlog locally, from the command line, or through an MCP-compatible agent."
+---
+
+Anarlog is a local-first meeting notetaker. The desktop app records meetings and keeps notes, summaries, transcripts, participants, and action items on your computer.
+
+The `anarlog` executable provides two read-only interfaces to that data:
+
+- A CLI for people, scripts, and agents that can run shell commands.
+- A local MCP server for agents that support the Model Context Protocol.
+
+Both interfaces use the same application queries and never migrate or modify your database. CLI export can write a user-selected file, but it refuses to replace an existing file unless you pass `--force`.
+
+<CardGroup cols={2}>
+  <Card title="Install the CLI" icon="terminal" href="/installation">
+    Build the current CLI from source and connect it to your local Anarlog data.
+  </Card>
+  <Card title="Use Anarlog with agents" icon="robot" href="/agents/overview">
+    Choose MCP when connected or use structured CLI output as a fallback.
+  </Card>
+  <Card title="CLI reference" icon="rectangle-terminal" href="/reference/cli">
+    Review every available command, option, and exit behavior.
+  </Card>
+  <Card title="MCP reference" icon="plug" href="/reference/mcp">
+    Review the local tools, parameters, and resources exposed over stdio.
+  </Card>
+</CardGroup>
+
+<Note>
+  The CLI and MCP server are read-only with respect to Anarlog data. Homebrew, desktop-bundled CLI, and Windows binary distribution are planned and are not yet published.
+</Note>

@@ -1,7 +1,11 @@
-import { ChevronLeft, ExternalLink } from "lucide-react";
+import { Icon } from "@iconify-icon/react";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { ChevronLeft, ExternalLink, Github } from "lucide-react";
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { commands as openerCommands } from "@hypr/plugin-opener2";
+import { OutlookIcon } from "@hypr/ui/components/icons/outlook";
 import { Button } from "@hypr/ui/components/ui/button";
 import { Input } from "@hypr/ui/components/ui/input";
 import { cn } from "@hypr/utils";
@@ -27,15 +31,17 @@ function useInstructionCleanup(onCleanup?: () => void) {
 function InstructionShell({
   title,
   description,
+  icon,
   onBack,
   action,
   children,
 }: {
-  title: string;
-  description: string;
+  title: ReactNode;
+  description: ReactNode;
+  icon?: ReactNode;
   onBack: () => void;
-  action?: React.ReactNode;
-  children?: React.ReactNode;
+  action?: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div className="from-background via-card to-card relative flex h-full flex-col overflow-hidden bg-linear-to-b select-none">
@@ -53,7 +59,9 @@ function InstructionShell({
           ])}
         >
           <ChevronLeft className="h-4 w-4" />
-          <span className="text-xs font-medium">Back</span>
+          <span className="text-xs font-medium">
+            <Trans>Back</Trans>
+          </span>
         </button>
       </div>
 
@@ -62,19 +70,16 @@ function InstructionShell({
         className="relative z-10 flex flex-1 items-center justify-center p-6"
       >
         <div className="flex w-full max-w-sm flex-col items-center gap-6 px-10 pb-10 text-center">
-          <div className="border-border/70 bg-card/90 flex h-14 w-14 items-center justify-center rounded-[20px] border shadow-[0_6px_18px_rgba(28,25,23,0.05)]">
+          {icon ?? (
             <img
               src="/assets/anarlog-icon.png"
               alt=""
-              className="h-7 w-7 object-contain object-center"
+              className="h-14 w-14 object-contain object-center"
             />
-          </div>
+          )}
 
-          <div className="flex max-w-[17rem] flex-col gap-3">
-            <div className="text-muted-foreground text-[10px] font-medium tracking-[0.22em] uppercase">
-              Browser step required
-            </div>
-            <h2 className="text-foreground font-sans text-[22px] leading-[1.15] font-semibold sm:text-[28px]">
+          <div className="flex max-w-full flex-col gap-3">
+            <h2 className="text-foreground font-sans text-[22px] leading-[1.15] font-semibold break-words sm:text-[28px]">
               {title}
             </h2>
             <p className="text-muted-foreground text-sm leading-6">
@@ -103,12 +108,14 @@ function InstructionShell({
 function ExternalInstruction({
   title,
   description,
+  icon,
   actionLabel,
   onBack,
   url,
 }: {
   title: string;
   description: string;
+  icon?: ReactNode;
   actionLabel: string;
   onBack: () => void;
   url?: string;
@@ -117,6 +124,7 @@ function ExternalInstruction({
     <InstructionShell
       title={title}
       description={description}
+      icon={icon}
       onBack={onBack}
       action={
         url ? (
@@ -140,13 +148,16 @@ export function InstructionScreen({
   type,
   onBack,
   url,
+  integrationId,
   onCleanup,
 }: {
   type: InstructionType;
   onBack: () => void;
   url?: string;
+  integrationId?: string;
   onCleanup?: () => void;
 }) {
+  const { t } = useLingui();
   useInstructionCleanup(onCleanup);
 
   if (type === "sign-in") {
@@ -156,27 +167,62 @@ export function InstructionScreen({
   if (type === "billing") {
     return (
       <ExternalInstruction
-        title="Complete your purchase"
-        description="Finish checkout in your browser, then return to Anarlog."
-        actionLabel="Reopen checkout page"
+        title={t`Complete your purchase`}
+        description={t`Finish checkout in your browser, then return to Anarlog.`}
+        actionLabel={t`Reopen checkout page`}
         onBack={onBack}
         url={url}
       />
     );
   }
 
+  const integration = getIntegrationInstruction(integrationId);
+
   return (
     <ExternalInstruction
-      title="Connect your integration"
-      description="Authorize access in your browser, then return to Anarlog."
-      actionLabel="Reopen in browser"
+      title={
+        integration
+          ? t`Connect ${integration.displayName}`
+          : t`Connect your integration`
+      }
+      description={t`Authorize access in your browser, then return to Anarlog.`}
+      icon={integration?.icon}
+      actionLabel={t`Reopen in browser`}
       onBack={onBack}
       url={url}
     />
   );
 }
 
+function getIntegrationInstruction(integrationId?: string):
+  | {
+      displayName: string;
+      icon: ReactNode;
+    }
+  | undefined {
+  switch (integrationId) {
+    case "google-calendar":
+      return {
+        displayName: "Google Calendar",
+        icon: <Icon icon="logos:google-calendar" width={56} height={56} />,
+      };
+    case "outlook":
+      return {
+        displayName: "Outlook",
+        icon: <OutlookIcon size={56} />,
+      };
+    case "github":
+      return {
+        displayName: "GitHub",
+        icon: <Github className="text-foreground size-14" strokeWidth={1.5} />,
+      };
+    default:
+      return undefined;
+  }
+}
+
 function SignInInstruction({ onBack }: { onBack: () => void }) {
+  const { t } = useLingui();
   const auth = useAuth();
   const [callbackUrl, setCallbackUrl] = useState("");
   const [showCallbackInput, setShowCallbackInput] = useState(false);
@@ -191,8 +237,8 @@ function SignInInstruction({ onBack }: { onBack: () => void }) {
 
   return (
     <InstructionShell
-      title="Sign in to your account"
-      description="Complete sign-in in your browser, then return to Anarlog."
+      title={t`Sign in to your account`}
+      description={t`Complete sign-in in your browser, then return to Anarlog.`}
       onBack={onBack}
     >
       {showCallbackInput ? (
@@ -210,12 +256,14 @@ function SignInInstruction({ onBack }: { onBack: () => void }) {
               onClick={() => void auth.handleAuthCallback(callbackUrl)}
               disabled={!callbackUrl}
             >
-              Submit callback URL
+              <Trans>Submit callback URL</Trans>
             </Button>
           </div>
           <p className="text-muted-foreground text-xs leading-5">
-            Paste the browser URL here if the browser button did not reopen
-            Anarlog.
+            <Trans>
+              Paste the browser URL here if the browser button did not reopen
+              Anarlog.
+            </Trans>
           </p>
         </>
       ) : (
@@ -226,7 +274,9 @@ function SignInInstruction({ onBack }: { onBack: () => void }) {
             "text-muted-foreground hover:text-muted-foreground text-xs font-medium underline underline-offset-4 transition-colors",
           ])}
         >
-          Browser handoff not working? Paste the callback link instead
+          <Trans>
+            Browser handoff not working? Paste the callback link instead
+          </Trans>
         </button>
       )}
     </InstructionShell>

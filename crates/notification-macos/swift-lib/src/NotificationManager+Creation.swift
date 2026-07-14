@@ -6,7 +6,11 @@ extension NotificationManager {
   }
 
   func buttonOverhang() -> CGFloat {
-    isMacOS26() ? 0 : Layout.buttonOverhang
+    Layout.buttonOverhang
+  }
+
+  func notificationCornerRadius() -> CGFloat {
+    isMacOS26() ? Layout.liquidGlassCornerRadius : Layout.cornerRadius
   }
 
   func createPanel(screen: NSScreen? = nil, yPosition: CGFloat, hasFooter: Bool = false) -> NSPanel
@@ -30,7 +34,7 @@ extension NotificationManager {
     panel.hidesOnDeactivate = false
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = !isMacOS26()
+    panel.hasShadow = false
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     panel.isMovableByWindowBackground = false
     panel.alphaValue = 0
@@ -47,8 +51,8 @@ extension NotificationManager {
     v.layer?.backgroundColor = NSColor.clear.cgColor
     v.layer?.isOpaque = false
     if isMacOS26() {
-      v.layer?.cornerRadius = Layout.cornerRadius
-      v.layer?.masksToBounds = true
+      v.layer?.cornerRadius = notificationCornerRadius()
+      v.layer?.masksToBounds = false
       if #available(macOS 11.0, *) {
         v.layer?.cornerCurve = .continuous
       }
@@ -68,16 +72,14 @@ extension NotificationManager {
       )
     )
     container.wantsLayer = true
-    container.layer?.cornerRadius = Layout.cornerRadius
+    let cornerRadius = notificationCornerRadius()
+    container.cornerRadius = cornerRadius
+    container.layer?.cornerRadius = cornerRadius
     container.layer?.masksToBounds = false
     if #available(macOS 11.0, *) {
       container.layer?.cornerCurve = .continuous
     }
     container.autoresizingMask = [.width, .height]
-    container.layer?.shadowColor = NSColor.black.cgColor
-    container.layer?.shadowOpacity = 0.22
-    container.layer?.shadowOffset = CGSize(width: 0, height: 2)
-    container.layer?.shadowRadius = 12
     return container
   }
 
@@ -87,19 +89,21 @@ extension NotificationManager {
     let effectView = NSVisualEffectView(frame: container.bounds)
     effectView.material = .popover
     effectView.state = .active
-    effectView.blendingMode = isMacOS26 ? .withinWindow : .behindWindow
+    effectView.blendingMode = .behindWindow
     effectView.wantsLayer = true
-    effectView.layer?.cornerRadius = Layout.cornerRadius
+    let cornerRadius = notificationCornerRadius()
+    effectView.layer?.cornerRadius = cornerRadius
     effectView.layer?.masksToBounds = true
-    if isMacOS26, #available(macOS 11.0, *) {
+    if #available(macOS 11.0, *) {
       effectView.layer?.cornerCurve = .continuous
     }
     effectView.autoresizingMask = [.width, .height]
 
     let backgroundView = NotificationBackgroundView(frame: effectView.bounds)
+    backgroundView.cornerRadius = cornerRadius
     backgroundView.autoresizingMask = [.width, .height]
     if isMacOS26 {
-      backgroundView.makeBackgroundOpaque()
+      backgroundView.makeBackgroundLiquidGlass()
     }
     effectView.addSubview(backgroundView, positioned: .below, relativeTo: nil)
 
@@ -259,39 +263,68 @@ extension NotificationManager {
   func createCloseButton(
     clickableView: ClickableView, container: NSView, notification: NotificationInstance
   )
-    -> CloseButton
+    -> (CloseButton, CloseButtonBackdropView)
   {
+    let backdropView = CloseButtonBackdropView()
+    backdropView.translatesAutoresizingMaskIntoConstraints = false
+    clickableView.addSubview(backdropView, positioned: .above, relativeTo: container)
+
     let closeButton = CloseButton()
     closeButton.notification = notification
+    closeButton.backdropView = backdropView
     closeButton.translatesAutoresizingMaskIntoConstraints = false
-    clickableView.addSubview(closeButton, positioned: .above, relativeTo: nil)
+    clickableView.addSubview(closeButton, positioned: .above, relativeTo: backdropView)
 
-    let buttonOffset =
-      isMacOS26() ? (CloseButtonConfig.size / 2) + 4 : (CloseButtonConfig.size / 2) - 2
+    let isLiquidGlassLayout = isMacOS26()
+    let horizontalButtonOffset =
+      isLiquidGlassLayout ? (CloseButtonConfig.size / 2) + 4 : (CloseButtonConfig.size / 2) - 2
+    let horizontalPositionAdjustment =
+      isLiquidGlassLayout ? CloseButtonConfig.positionAdjustment.width : 0
+    let verticalButtonOffset = buttonOverhang() - (CloseButtonConfig.size / 2)
     NSLayoutConstraint.activate([
-      closeButton.centerYAnchor.constraint(equalTo: container.topAnchor, constant: buttonOffset),
+      closeButton.centerYAnchor.constraint(
+        equalTo: container.topAnchor,
+        constant: verticalButtonOffset + CloseButtonConfig.positionAdjustment.height),
       closeButton.centerXAnchor.constraint(
-        equalTo: container.leadingAnchor, constant: buttonOffset),
+        equalTo: container.leadingAnchor,
+        constant: horizontalButtonOffset + horizontalPositionAdjustment),
       closeButton.widthAnchor.constraint(equalToConstant: CloseButtonConfig.size),
       closeButton.heightAnchor.constraint(equalToConstant: CloseButtonConfig.size),
+
+      backdropView.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+      backdropView.centerXAnchor.constraint(equalTo: closeButton.centerXAnchor),
+      backdropView.widthAnchor.constraint(equalTo: closeButton.widthAnchor),
+      backdropView.heightAnchor.constraint(equalTo: closeButton.heightAnchor),
     ])
-    return closeButton
+    return (closeButton, backdropView)
   }
 
-  func setupCloseButtonHover(clickableView: ClickableView, closeButton: CloseButton) {
-    closeButton.alphaValue = 0
-    closeButton.isHidden = true
+  func setupCloseButtonHover(
+    clickableView: ClickableView,
+    closeButton: CloseButton,
+    backdropView: CloseButtonBackdropView
+  ) {
+    let hoverViews: [NSView] = [backdropView, closeButton]
+    hoverViews.forEach {
+      $0.alphaValue = 0
+      $0.isHidden = true
+    }
 
     clickableView.onHover = { [weak clickableView] isHovering in
-      if isHovering { closeButton.isHidden = false }
+      if isHovering {
+        hoverViews.forEach { $0.isHidden = false }
+      }
       NSAnimationContext.runAnimationGroup(
         { context in
           context.duration = Timing.hoverFade
           context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-          closeButton.animator().alphaValue = isHovering ? 1.0 : 0
+          hoverViews.forEach { $0.animator().alphaValue = isHovering ? 1.0 : 0 }
         },
         completionHandler: {
-          if !isHovering { closeButton.isHidden = true }
+          if !isHovering {
+            backdropView.setFillColor(Colors.closeButtonNormalBg)
+            hoverViews.forEach { $0.isHidden = true }
+          }
         }
       )
 

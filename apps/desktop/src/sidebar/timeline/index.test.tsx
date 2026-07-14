@@ -1,10 +1,5 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -14,7 +9,10 @@ const mocks = vi.hoisted(() => ({
   useAutoScrollToAnchor: vi.fn(),
   invalidateResource: vi.fn(),
   clearSelection: vi.fn(),
-  addDeletion: vi.fn(),
+  currentTab: { type: "empty" } as
+    | { type: "empty" }
+    | { type: "sessions"; id: string },
+  deleteSession: vi.fn(),
   configValue: undefined as string | undefined,
   currentTimeMs: undefined as number | undefined,
   isAnchorVisible: true,
@@ -22,65 +20,115 @@ const mocks = vi.hoisted(() => ({
   isIgnored: vi.fn(() => false),
   liveSessionId: null as string | null,
   liveStatus: "inactive" as "inactive" | "active" | "finalizing",
+  selectAll: vi.fn(),
   smartCurrentTimeMs: undefined as number | undefined,
+  timelineSelectionAnchorId: null as string | null,
+  timelineSelectionSelectedIds: [] as string[],
   timelineEventsTable: {} as Record<string, Record<string, unknown>>,
   timelineSessionsTable: {} as Record<string, Record<string, unknown>>,
-  scheduledTaskRunIds: undefined as string[] | undefined,
-  runningTaskRunIds: undefined as string[] | undefined,
-  taskRunInfo: {} as Record<
-    string,
-    { taskId: string; running: boolean; nextTimestamp: number } | undefined
-  >,
+}));
+
+const lingui = vi.hoisted(() => {
+  const t = (
+    input:
+      | TemplateStringsArray
+      | { message?: string; values?: Record<string, unknown> }
+      | string,
+    ...values: unknown[]
+  ) => {
+    if (Array.isArray(input)) {
+      const message = input.reduce(
+        (message, part, index) =>
+          `${message}${part}${index < values.length ? String(values[index]) : ""}`,
+        "",
+      );
+
+      return message === "Now" ? "Localized now" : message;
+    }
+
+    if (typeof input === "string") {
+      return input;
+    }
+
+    if ("message" in input) {
+      if (input.message === "Now") {
+        return "Localized now";
+      }
+
+      return (input.message ?? "").replace(
+        /\{(\w+)\}/g,
+        (_match: string, key: string) =>
+          String(input.values?.[key] ?? `{${key}}`),
+      );
+    }
+
+    return "";
+  };
+
+  return { t };
+});
+
+vi.mock("@lingui/react/macro", () => ({
+  Trans: ({
+    children,
+    id,
+    message,
+  }: {
+    children?: ReactNode;
+    id?: string;
+    message?: string;
+  }) => <>{children ?? message ?? id}</>,
+  useLingui: () => ({
+    _: lingui.t,
+    t: lingui.t,
+  }),
+}));
+
+vi.mock("@lingui/react", () => ({
+  Trans: ({
+    children,
+    id,
+    message,
+  }: {
+    children?: ReactNode;
+    id?: string;
+    message?: string;
+  }) => <>{children ?? message ?? id}</>,
+  useLingui: () => ({
+    _: lingui.t,
+    t: lingui.t,
+  }),
 }));
 
 vi.mock("~/shared/config", () => ({
   useConfigValue: () => mocks.configValue,
 }));
 
+vi.mock("~/calendar/queries", () => ({
+  useTimelineTables: () => ({
+    timelineEventsTable: mocks.timelineEventsTable,
+    timelineSessionsTable: mocks.timelineSessionsTable,
+  }),
+}));
+
+vi.mock("~/session/hooks/useDeleteSession", () => ({
+  useDeleteSession: () => mocks.deleteSession,
+}));
+
 vi.mock("~/shared/hooks/useNativeContextMenu", () => ({
   useNativeContextMenu: () => vi.fn(),
 }));
 
-vi.mock("~/store/tinybase/hooks", () => ({
+vi.mock("~/calendar/ignored-events", () => ({
   useIgnoredEvents: () => ({
     isIgnored: mocks.isIgnored,
   }),
 }));
 
-vi.mock("~/store/tinybase/store/deleteSession", () => ({
-  captureSessionData: vi.fn(),
-  deleteSessionCascade: vi.fn(),
-  finalizeSessionDeletion: vi.fn(),
-}));
-
-vi.mock("~/store/tinybase/store/main", () => ({
-  QUERIES: {
-    timelineEvents: "timelineEvents",
-    timelineSessions: "timelineSessions",
-  },
-  STORE_ID: "main",
-  UI: {
-    useIndexes: () => null,
-    useResultTable: (query: string) =>
-      query === "timelineEvents"
-        ? mocks.timelineEventsTable
-        : mocks.timelineSessionsTable,
-    useStore: () => null,
-  },
-}));
-
-vi.mock("tinytick/ui-react", () => ({
-  useManager: () => ({
-    getTaskRunInfo: (taskRunId: string) => mocks.taskRunInfo[taskRunId],
-  }),
-  useRunningTaskRunIds: () => mocks.runningTaskRunIds,
-  useScheduledTaskRunIds: () => mocks.scheduledTaskRunIds,
-}));
-
 vi.mock("~/store/zustand/tabs", () => ({
   useTabs: (selector: (state: unknown) => unknown) =>
     selector({
-      currentTab: { type: "empty" },
+      currentTab: mocks.currentTab,
       invalidateResource: mocks.invalidateResource,
       openNew: mocks.openNew,
     }),
@@ -89,15 +137,10 @@ vi.mock("~/store/zustand/tabs", () => ({
 vi.mock("~/store/zustand/timeline-selection", () => ({
   useTimelineSelection: (selector: (state: unknown) => unknown) =>
     selector({
+      anchorId: mocks.timelineSelectionAnchorId,
       clear: mocks.clearSelection,
-      selectedIds: [],
-    }),
-}));
-
-vi.mock("~/store/zustand/undo-delete", () => ({
-  useUndoDelete: (selector: (state: unknown) => unknown) =>
-    selector({
-      addDeletion: mocks.addDeletion,
+      selectAll: mocks.selectAll,
+      selectedIds: mocks.timelineSelectionSelectedIds,
     }),
 }));
 
@@ -135,8 +178,26 @@ vi.mock("./anchor", async () => {
 });
 
 vi.mock("./item", () => ({
-  TimelineItemComponent: ({ item }: { item: { id: string } }) => (
-    <div data-testid={`timeline-item-${item.id}`} />
+  TimelineItemComponent: ({
+    isUpcoming,
+    item,
+    itemNodeRef,
+    upcomingLabel,
+    upcomingProgress,
+  }: {
+    isUpcoming?: boolean;
+    item: { id: string };
+    itemNodeRef?: (node: HTMLDivElement | null) => void;
+    upcomingLabel?: string;
+    upcomingProgress?: number;
+  }) => (
+    <div
+      ref={itemNodeRef}
+      data-testid={`timeline-item-${item.id}`}
+      data-upcoming={isUpcoming ? "true" : undefined}
+      data-upcoming-label={upcomingLabel}
+      data-upcoming-progress={upcomingProgress}
+    />
   ),
 }));
 
@@ -167,12 +228,13 @@ describe("TimelineView", () => {
     mocks.isIgnored.mockReturnValue(false);
     mocks.liveSessionId = null;
     mocks.liveStatus = "inactive";
+    mocks.currentTab = { type: "empty" };
+    mocks.selectAll.mockClear();
     mocks.smartCurrentTimeMs = undefined;
+    mocks.timelineSelectionAnchorId = null;
+    mocks.timelineSelectionSelectedIds = [];
     mocks.timelineEventsTable = {};
     mocks.timelineSessionsTable = {};
-    mocks.scheduledTaskRunIds = undefined;
-    mocks.runningTaskRunIds = undefined;
-    mocks.taskRunInfo = {};
   });
 
   afterEach(() => {
@@ -208,134 +270,39 @@ describe("TimelineView", () => {
     expect(getSidebarActionTabsOrNull()).toBeNull();
     expect(calendarButton.className).toContain("rounded-full");
     expect(
+      container.querySelector("[data-sidebar-timeline-top-chip-stack]")
+        ?.className,
+    ).toContain("top-4");
+    expect(
       container.querySelector("[data-sidebar-timeline-top-spacer]")?.className,
-    ).toContain("h-20");
+    ).toContain("h-14");
+    expect(queryTopOccluder(container)?.className).toContain("h-12");
 
     fireEvent.click(calendarButton);
 
     expect(mocks.openNew).toHaveBeenCalledWith({ type: "calendar" });
   });
 
-  it("shows a due calendar sync status in sidebar chrome", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
-    mocks.scheduledTaskRunIds = ["calendar-sync-run"];
-    mocks.taskRunInfo = {
-      "calendar-sync-run": {
-        taskId: "calendarSync",
-        running: false,
-        nextTimestamp: Date.now(),
-      },
-    };
-
-    const { container } = render(<TimelineView topChromeInset />);
-
-    expect(screen.getByRole("status").textContent).toBe(
-      "Starting calendar sync",
-    );
-    expect(screen.getByRole("status").className).toContain("rounded-full");
-    expect(
-      container.querySelector("[data-sidebar-timeline-top-spacer]")?.className,
-    ).toContain("h-20");
-  });
-
-  it("updates scheduled calendar sync status as the due window passes", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
-    mocks.scheduledTaskRunIds = ["calendar-sync-run"];
-    mocks.taskRunInfo = {
-      "calendar-sync-run": {
-        taskId: "calendarSync",
-        running: false,
-        nextTimestamp: Date.now() + 2000,
-      },
-    };
-
-    const { rerender } = render(<TimelineView topChromeInset />);
-
-    expect(screen.queryByRole("status")).toBeNull();
-
-    act(() => {
-      vi.advanceTimersByTime(1000);
-    });
-    mocks.currentTimeMs = Date.now();
-    rerender(<TimelineView topChromeInset />);
-
-    expect(screen.getByRole("status").textContent).toBe(
-      "Starting calendar sync",
-    );
-
-    act(() => {
-      vi.advanceTimersByTime(2500);
-    });
-    mocks.currentTimeMs = Date.now();
-    rerender(<TimelineView topChromeInset />);
-
-    expect(screen.queryByRole("status")).toBeNull();
-  });
-
-  it("shows a running calendar sync status in sidebar chrome", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
-    mocks.runningTaskRunIds = ["calendar-sync-run"];
-    mocks.taskRunInfo = {
-      "calendar-sync-run": {
-        taskId: "calendarSync",
-        running: true,
-        nextTimestamp: Date.now() + 1000,
-      },
-    };
-
-    render(<TimelineView topChromeInset />);
-
-    expect(screen.getByRole("status").textContent).toBe("Syncing calendar");
-  });
-
-  it("hides calendar sync status while visible events are listed", () => {
+  it("keeps the open calendar spacer stable when leaving the top edge", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
     mocks.currentTimeMs = Date.now();
     mocks.smartCurrentTimeMs = Date.now();
-    mocks.runningTaskRunIds = ["calendar-sync-run"];
-    mocks.taskRunInfo = {
-      "calendar-sync-run": {
-        taskId: "calendarSync",
-        running: true,
-        nextTimestamp: Date.now() + 1000,
-      },
-    };
-    mocks.timelineEventsTable = {
-      standup: {
-        title: "Team standup",
-        started_at: "2024-01-15T12:30:00.000Z",
-        ended_at: "2024-01-15T13:00:00.000Z",
-        tracking_id_event: "event-standup",
-        has_recurrence_rules: false,
-      },
-    };
-
-    render(<TimelineView topChromeInset />);
-
-    expect(screen.getByTestId("timeline-item-standup")).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
-  });
-
-  it("keeps calendar sync status visible while scrolled", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
-    mocks.runningTaskRunIds = ["calendar-sync-run"];
-    mocks.taskRunInfo = {
-      "calendar-sync-run": {
-        taskId: "calendarSync",
-        running: true,
-        nextTimestamp: Date.now() + 1000,
+    mocks.timelineSessionsTable = {
+      later: {
+        title: "Quarterly planning",
+        created_at: "2024-01-17T12:00:00.000Z",
       },
     };
 
     const { container } = render(<TimelineView topChromeInset />);
     const scroller = container.querySelector("[data-sidebar-timeline-scroll]");
+    const topSpacer = container.querySelector(
+      "[data-sidebar-timeline-top-spacer]",
+    );
 
     expect(scroller).toBeInstanceOf(HTMLDivElement);
+    expect(topSpacer?.className).toContain("h-14");
 
     Object.defineProperty(scroller, "clientHeight", {
       configurable: true,
@@ -348,28 +315,44 @@ describe("TimelineView", () => {
     scroller!.scrollTop = 120;
     fireEvent.scroll(scroller!);
 
-    expect(screen.getByRole("status").textContent).toBe("Syncing calendar");
-    expect(getSidebarActionTabsOrNull()).toBeNull();
-    expect(
-      container.querySelector("[data-sidebar-timeline-top-spacer]")?.className,
-    ).toContain("h-20");
+    expect(screen.queryByRole("button", { name: "Open calendar" })).toBeNull();
+    expect(topSpacer?.className).toContain("h-14");
+    expect(queryTopFade(container)).toBeNull();
+    expect(queryTopOccluder(container)?.className).toContain("bg-background");
   });
 
-  it("hides future repeated calendar sync schedules from sidebar chrome", () => {
+  it("routes wheel gestures from the open calendar chip into the timeline scroller", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
-    mocks.scheduledTaskRunIds = ["calendar-sync-run"];
-    mocks.taskRunInfo = {
-      "calendar-sync-run": {
-        taskId: "calendarSync",
-        running: false,
-        nextTimestamp: Date.now() + 60_000,
+    mocks.currentTimeMs = Date.now();
+    mocks.smartCurrentTimeMs = Date.now();
+    mocks.timelineSessionsTable = {
+      later: {
+        title: "Quarterly planning",
+        created_at: "2024-01-17T12:00:00.000Z",
       },
     };
 
-    render(<TimelineView topChromeInset />);
+    const { container } = render(<TimelineView topChromeInset />);
+    const scroller = container.querySelector("[data-sidebar-timeline-scroll]");
+    const calendarButton = screen.getByRole("button", {
+      name: "Open calendar",
+    });
 
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(scroller).toBeInstanceOf(HTMLDivElement);
+
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 200,
+    });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 1200,
+    });
+
+    fireEvent.wheel(calendarButton, { deltaY: 80 });
+
+    expect(scroller!.scrollTop).toBe(80);
   });
 
   it("keeps the first bucket below the sidebar action chrome", () => {
@@ -393,6 +376,7 @@ describe("TimelineView", () => {
       container.querySelector("[data-sidebar-timeline-bucket-header]")
         ?.className,
     ).toContain("top-12");
+    expect(queryTopOccluder(container)?.className).toContain("h-12");
   });
 
   it("pins bucket headers to the sidebar chrome while scrolled", () => {
@@ -433,6 +417,10 @@ describe("TimelineView", () => {
 
     expect(header?.className).toContain("top-12");
     expect(header?.className).toContain("z-20");
+    expect(header?.className).toContain("bg-background");
+    expect(header?.className).not.toContain("backdrop-blur");
+    expect(container.querySelector("[class*='backdrop-blur']")).toBeNull();
+    expect(queryTopOccluder(container)?.className).toContain("z-10");
   });
 
   it("shows the open calendar chip without top chrome", () => {
@@ -454,20 +442,121 @@ describe("TimelineView", () => {
 
     expect(getSidebarActionTabsOrNull()).toBeNull();
     expect(
+      container.querySelector("[data-sidebar-timeline-top-chip-stack]")
+        ?.className,
+    ).toContain("top-2");
+    expect(
       container.querySelector("[data-sidebar-timeline-top-spacer]")?.className,
-    ).toContain("h-10");
+    ).toContain("h-8");
 
     fireEvent.click(calendarButton);
 
     expect(mocks.openNew).toHaveBeenCalledWith({ type: "calendar" });
   });
 
-  it("keeps top chrome compact while scrolled without timeline action tabs", () => {
+  it("keeps overlapping header chips inside the visible timeline", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
+    mocks.currentTimeMs = Date.now();
+    mocks.smartCurrentTimeMs = Date.now();
+    mocks.timelineSessionsTable = {
+      later: {
+        title: "Quarterly planning",
+        created_at: "2024-01-17T12:00:00.000Z",
+      },
+    };
+
+    const { container } = render(<TimelineView topChipsOverlapHeader />);
+
+    expect(
+      container.querySelector("[data-sidebar-timeline-root]")?.className,
+    ).not.toContain("-mt-3");
+    expect(
+      container.querySelector("[data-sidebar-timeline-top-chip-stack]")
+        ?.className,
+    ).toContain("top-1");
+    expect(
+      container.querySelector("[data-sidebar-timeline-top-spacer]")?.className,
+    ).toContain("h-9");
+  });
+
+  it("selects all visible notes with Cmd+A after a sidebar note selection", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-01-15T09:00:00.000Z"));
+    mocks.currentTimeMs = Date.now();
+    mocks.currentTab = { type: "sessions", id: "selected-note" };
+    mocks.timelineSelectionAnchorId = "session-selected-note";
+    mocks.timelineEventsTable = {
+      event: {
+        title: "Calendar hold",
+        started_at: "2024-01-15T13:00:00.000Z",
+        ended_at: "2024-01-15T13:30:00.000Z",
+        tracking_id_event: "event-hold",
+        has_recurrence_rules: false,
+      },
+    };
+    mocks.timelineSessionsTable = {
+      "selected-note": {
+        title: "Selected note",
+        created_at: "2024-01-15T12:00:00.000Z",
+      },
+      "other-note": {
+        title: "Other note",
+        created_at: "2024-01-15T11:00:00.000Z",
+      },
+    };
+
+    render(<TimelineView />);
+
+    fireEvent.keyDown(window, { key: "a", metaKey: true });
+
+    expect(mocks.selectAll).toHaveBeenCalledWith([
+      "session-selected-note",
+      "session-other-note",
+    ]);
+  });
+
+  it("does not select sidebar notes when Cmd+A starts in the editor", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-01-15T09:00:00.000Z"));
+    mocks.currentTimeMs = Date.now();
+    mocks.currentTab = { type: "sessions", id: "selected-note" };
+    mocks.timelineSelectionAnchorId = "session-selected-note";
+    mocks.timelineSessionsTable = {
+      "selected-note": {
+        title: "Selected note",
+        created_at: "2024-01-15T12:00:00.000Z",
+      },
+      "other-note": {
+        title: "Other note",
+        created_at: "2024-01-15T11:00:00.000Z",
+      },
+    };
+
+    render(<TimelineView />);
+
+    const editor = document.createElement("div");
+    editor.className = "ProseMirror";
+    editor.contentEditable = "true";
+    editor.tabIndex = 0;
+    document.body.appendChild(editor);
+    editor.focus();
+
+    fireEvent.keyDown(editor, { key: "a", metaKey: true });
+
+    expect(mocks.selectAll).not.toHaveBeenCalled();
+
+    editor.remove();
+  });
+
+  it("does not show a top chrome fade while scrolled without timeline action tabs", () => {
     const { container } = render(<TimelineView topChromeInset />);
     const scroller = container.querySelector("[data-sidebar-timeline-scroll]");
 
     expect(scroller).toBeInstanceOf(HTMLDivElement);
     expect(getSidebarActionTabsOrNull()).toBeNull();
+    expect(queryTopFade(container)).toBeNull();
+    expect(queryTopOccluder(container)?.className).toContain("h-12");
 
     Object.defineProperty(scroller, "clientHeight", {
       configurable: true,
@@ -481,11 +570,234 @@ describe("TimelineView", () => {
     fireEvent.scroll(scroller!);
 
     expect(getSidebarActionTabsOrNull()).toBeNull();
-    expect(getTopFade(container).className).toContain("h-16");
-    expect(getTopFade(container).className).toContain("from-60%");
+    expect(queryTopFade(container)).toBeNull();
+    expect(queryTopOccluder(container)?.className).toContain("h-12");
+  });
+
+  it("does not show a top scroll fade when there are no hidden future notes", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
+    mocks.timelineSessionsTable = {
+      today: {
+        title: "Design sync",
+        created_at: "2024-01-15T11:00:00.000Z",
+      },
+    };
+
+    const { container } = render(<TimelineView topChromeInset />);
+    const scroller = container.querySelector(
+      "[data-sidebar-timeline-scroll]",
+    ) as HTMLDivElement | null;
+
+    expect(scroller).toBeInstanceOf(HTMLDivElement);
+
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 200,
+    });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 1200,
+    });
+    scroller!.scrollTop = 120;
+    fireEvent.scroll(scroller!);
+
+    expect(scroller!.style.maskImage).toBe("");
+    expect(queryBottomFade(container)).toBeTruthy();
+  });
+
+  it("does not show a top scroll fade when future notes are hidden above a sticky header", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
+    mocks.timelineSessionsTable = {
+      today: {
+        title: "Design sync",
+        created_at: "2024-01-15T11:00:00.000Z",
+      },
+      later: {
+        title: "Quarterly planning",
+        created_at: "2024-01-17T12:00:00.000Z",
+      },
+    };
+
+    const { container } = render(<TimelineView topChromeInset />);
+    const scroller = container.querySelector(
+      "[data-sidebar-timeline-scroll]",
+    ) as HTMLDivElement | null;
+
+    expect(scroller).toBeInstanceOf(HTMLDivElement);
+
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 200,
+    });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 1200,
+    });
+    scroller!.scrollTop = 120;
+    fireEvent.scroll(scroller!);
+
+    expect(screen.getByText("Today")).toBeTruthy();
+    expect(queryTopFade(container)).toBeNull();
+    expect(queryTopOccluder(container)?.className).toContain("h-12");
+    expect(scroller!.style.maskImage).toBe("");
+    expect(queryBottomFade(container)).toBeTruthy();
+  });
+
+  it("drops the bottom scroll fade at the bottom edge", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
+    mocks.timelineSessionsTable = {
+      today: {
+        title: "Design sync",
+        created_at: "2024-01-15T11:00:00.000Z",
+      },
+      later: {
+        title: "Quarterly planning",
+        created_at: "2024-01-17T12:00:00.000Z",
+      },
+    };
+
+    const { container } = render(<TimelineView topChromeInset />);
+    const scroller = container.querySelector(
+      "[data-sidebar-timeline-scroll]",
+    ) as HTMLDivElement | null;
+
+    expect(scroller).toBeInstanceOf(HTMLDivElement);
+
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 200,
+    });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 1200,
+    });
+    scroller!.scrollTop = 1000;
+    fireEvent.scroll(scroller!);
+
+    expect(scroller!.style.maskImage).toBe("");
+    expect(queryBottomFade(container)).toBeNull();
+  });
+
+  it("keeps the bottom now chip above the scroll fade", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
+    mocks.isAnchorVisible = false;
+    mocks.isScrolledPastAnchor = false;
+    mocks.timelineSessionsTable = {
+      later: {
+        title: "Design sync",
+        created_at: "2024-01-16T11:00:00.000Z",
+      },
+    };
+
+    const { container } = render(<TimelineView />);
+    const scroller = container.querySelector(
+      "[data-sidebar-timeline-scroll]",
+    ) as HTMLDivElement;
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 200,
+    });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 1200,
+    });
+    scroller.scrollTop = 120;
+    fireEvent.scroll(scroller);
+    const nowChip = screen.getByRole("button", { name: "Go back to now" });
+
+    expect(queryBottomFade(container)?.className).toContain("z-30");
+    expect(nowChip.className).toContain("z-40");
   });
 
   it("shows an imminent meeting chip over the sidebar timeline", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
+    mocks.currentTimeMs = Date.now();
+    mocks.isAnchorVisible = false;
+    mocks.isScrolledPastAnchor = true;
+    mocks.smartCurrentTimeMs = Date.now();
+    mocks.timelineEventsTable = {
+      standup: {
+        title: "Team standup",
+        started_at: "2024-01-15T12:00:51.000Z",
+        ended_at: "2024-01-15T12:30:00.000Z",
+        tracking_id_event: "event-standup",
+        has_recurrence_rules: false,
+      },
+    };
+
+    const { container } = render(<TimelineView topChromeInset />);
+    const scroller = container.querySelector("[data-sidebar-timeline-scroll]");
+    const row = screen.getByTestId("timeline-item-standup");
+    const chip = container.querySelector(
+      "[data-sidebar-upcoming-meeting-status]",
+    ) as HTMLElement | null;
+
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 400,
+    });
+    scroller!.scrollTop = 0;
+    scroller!.scrollTo = vi.fn();
+    vi.spyOn(scroller!, "getBoundingClientRect").mockReturnValue({
+      bottom: 400,
+      height: 400,
+      left: 0,
+      right: 240,
+      toJSON: () => ({}),
+      top: 0,
+      width: 240,
+      x: 0,
+      y: 0,
+    });
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue({
+      bottom: 832,
+      height: 32,
+      left: 0,
+      right: 240,
+      toJSON: () => ({}),
+      top: 800,
+      width: 240,
+      x: 0,
+      y: 800,
+    });
+
+    expect(chip?.textContent).toBe("In 51s");
+    expect(chip?.className).toContain("bg-destructive");
+    expect(chip?.className).toContain("w-28");
+    expect(chip?.querySelector("svg")).toBeTruthy();
+    expect(chip?.getAttribute("aria-label")).toBe("Team standup in 51s");
+    expect(screen.getByTestId("timeline-item-standup").dataset.upcoming).toBe(
+      "true",
+    );
+    expect(
+      screen.getByTestId("timeline-item-standup").dataset.upcomingLabel,
+    ).toBe("In 51s");
+    expect(
+      screen.getByTestId("timeline-item-standup").dataset.upcomingProgress,
+    ).toBe("0.17");
+    expect(
+      container.querySelector("[data-sidebar-timeline-top-spacer]")?.className,
+    ).toContain("h-12");
+    expect(
+      container.querySelector("[data-sidebar-timeline-top-chip-stack]")
+        ?.className,
+    ).toContain("top-4");
+    expect(screen.queryByText("Now")).toBeNull();
+
+    fireEvent.click(chip!);
+
+    expect(scroller!.scrollTo).toHaveBeenCalledWith({
+      top: 636,
+      behavior: "smooth",
+    });
+  });
+
+  it("hides the imminent meeting chip when the meeting row is visible", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
     mocks.currentTimeMs = Date.now();
@@ -501,19 +813,40 @@ describe("TimelineView", () => {
     };
 
     const { container } = render(<TimelineView topChromeInset />);
-    const chip = container.querySelector(
-      "[data-sidebar-upcoming-meeting-status]",
-    );
+    const scroller = container.querySelector("[data-sidebar-timeline-scroll]");
+    const row = screen.getByTestId("timeline-item-standup");
 
-    expect(chip?.textContent).toBe("Starts in 51s");
-    expect(chip?.className).toContain("bg-destructive");
-    expect(chip?.getAttribute("aria-label")).toBe("Team standup starts in 51s");
+    vi.spyOn(scroller!, "getBoundingClientRect").mockReturnValue({
+      bottom: 400,
+      height: 400,
+      left: 0,
+      right: 240,
+      toJSON: () => ({}),
+      top: 0,
+      width: 240,
+      x: 0,
+      y: 0,
+    });
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue({
+      bottom: 120,
+      height: 32,
+      left: 0,
+      right: 240,
+      toJSON: () => ({}),
+      top: 88,
+      width: 240,
+      x: 0,
+      y: 88,
+    });
+
+    fireEvent.scroll(scroller!);
+
     expect(
-      container.querySelector("[data-sidebar-timeline-top-spacer]")?.className,
-    ).toContain("h-12");
+      container.querySelector("[data-sidebar-upcoming-meeting-status]"),
+    ).toBeNull();
   });
 
-  it("rounds upcoming meeting minutes down to elapsed whole minutes", () => {
+  it("shows upcoming meeting minutes with remaining seconds", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
     mocks.currentTimeMs = Date.now();
@@ -533,10 +866,10 @@ describe("TimelineView", () => {
     expect(
       container.querySelector("[data-sidebar-upcoming-meeting-status]")
         ?.textContent,
-    ).toBe("Starts in 1m");
+    ).toBe("In 1m 1s");
   });
 
-  it("hides the imminent meeting chip outside the start window", () => {
+  it("keeps the meeting chip visible until the scheduled end time", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
     mocks.currentTimeMs = Date.now();
@@ -559,16 +892,34 @@ describe("TimelineView", () => {
 
     vi.setSystemTime(new Date("2024-01-15T12:01:00.000Z"));
     mocks.currentTimeMs = Date.now();
-    rerender(<TimelineView topChromeInset />);
+    fireEvent.focus(window);
+    rerender(<TimelineView topChromeInset showOpenCalendarButton />);
 
     expect(
       container.querySelector("[data-sidebar-upcoming-meeting-status]")
         ?.textContent,
-    ).toBe("Starts in 5m");
+    ).toBe("In 5m 0s");
 
     vi.setSystemTime(new Date("2024-01-15T12:06:01.000Z"));
     mocks.currentTimeMs = Date.now();
-    rerender(<TimelineView topChromeInset />);
+    fireEvent.focus(window);
+    rerender(<TimelineView topChromeInset showIgnoredEvents={false} />);
+
+    expect(
+      container.querySelector("[data-sidebar-upcoming-meeting-status]")
+        ?.textContent,
+    ).toBe("Localized now");
+
+    vi.setSystemTime(new Date("2024-01-15T12:30:01.000Z"));
+    mocks.currentTimeMs = Date.now();
+    fireEvent.focus(window);
+    rerender(
+      <TimelineView
+        topChromeInset
+        showOpenCalendarButton
+        showIgnoredEvents={false}
+      />,
+    );
 
     expect(
       container.querySelector("[data-sidebar-upcoming-meeting-status]"),
@@ -586,8 +937,17 @@ describe("TimelineView", () => {
     };
 
     const { container } = render(<TimelineView topChromeInset />);
+    const scroller = container.querySelector("[data-sidebar-timeline-scroll]");
 
-    expect(screen.getByRole("button", { name: "Go back to now" })).toBeTruthy();
+    expect(scroller).toBeInstanceOf(HTMLDivElement);
+
+    const nowButton = screen.getByRole("button", { name: "Go back to now" });
+    expect(nowButton.className).toContain("bg-card");
+    expect(nowButton.className).not.toContain("backdrop-blur");
+    expect(
+      container.querySelector("[data-sidebar-timeline-top-chip-stack]")
+        ?.className,
+    ).toContain("top-4");
     expect(
       container.querySelector("[data-sidebar-timeline-top-spacer]")?.className,
     ).toContain("h-12");
@@ -595,7 +955,19 @@ describe("TimelineView", () => {
       container.querySelector("[data-sidebar-timeline-bucket-header]")
         ?.className,
     ).toContain("top-12");
-    expect(getTopFade(container).className).toContain("h-16");
+
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 200,
+    });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 1200,
+    });
+    scroller!.scrollTop = 120;
+    fireEvent.scroll(scroller!);
+
+    expect(queryTopFade(container)).toBeNull();
   });
 
   it("places the fallback now indicator between future and past buckets", () => {
@@ -762,7 +1134,7 @@ describe("TimelineView", () => {
         created_at: "2024-01-15T23:59:00.000Z",
       },
     };
-    rerender(<TimelineView />);
+    rerender(<TimelineView showOpenCalendarButton />);
 
     const tomorrowHeading = screen.getByText("Tomorrow");
     const yesterdayHeading = screen.getByText("Yesterday");
@@ -793,7 +1165,7 @@ describe("TimelineView", () => {
 
     vi.setSystemTime(new Date("2024-01-16T00:01:00.000Z"));
     mocks.currentTimeMs = Date.now();
-    rerender(<TimelineView />);
+    rerender(<TimelineView showOpenCalendarButton />);
 
     const staleTomorrowHeading = screen.getByText("Tomorrow");
     const staleTomorrowItem = screen.getByTestId("timeline-item-soon");
@@ -810,12 +1182,16 @@ function getSidebarActionTabsOrNull() {
   return document.querySelector("[data-sidebar-timeline-action-tabs]");
 }
 
-function getTopFade(container: HTMLElement) {
-  const topFade = container.querySelector("[data-sidebar-timeline-top-fade]");
+function queryTopFade(container: HTMLElement) {
+  return container.querySelector("[data-sidebar-timeline-top-fade]");
+}
 
-  expect(topFade).toBeInstanceOf(HTMLDivElement);
+function queryTopOccluder(container: HTMLElement) {
+  return container.querySelector("[data-sidebar-timeline-top-occluder]");
+}
 
-  return topFade as HTMLDivElement;
+function queryBottomFade(container: HTMLElement) {
+  return container.querySelector("[data-sidebar-timeline-bottom-fade]");
 }
 
 function isBefore(first: Element, second: Element) {

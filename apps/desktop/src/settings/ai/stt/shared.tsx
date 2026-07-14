@@ -1,6 +1,7 @@
 import { Icon } from "@iconify-icon/react";
 import {
   AssemblyAI,
+  Cloudflare,
   ElevenLabs,
   Fireworks,
   Mistral,
@@ -47,11 +48,11 @@ export const displayModelId = (model: string) => {
   }
 
   if (model === "u3-rt-pro") {
-    return "Universal-3 Pro Streaming";
+    return "Universal 3.5 Pro Realtime";
   }
 
   if (model === "universal-3-pro" || model === "universal") {
-    return "Universal-3 Pro";
+    return "Universal 3.5 Pro";
   }
 
   if (model === "whisper-rt") {
@@ -59,15 +60,15 @@ export const displayModelId = (model: string) => {
   }
 
   if (model === "stt-v5" || model === "stt-rt-v5" || model === "stt-async-v5") {
-    return "Soniox v5";
+    return "Soniox 5";
   }
 
   if (model === "stt-v4" || model === "stt-rt-v4" || model === "stt-async-v4") {
-    return "Soniox v4";
+    return "Soniox 4";
   }
 
   if (model === "stt-v3" || model === "stt-rt-v3" || model === "stt-async-v3") {
-    return "Soniox v3";
+    return "Soniox 3";
   }
 
   if (model === "solaria-1") {
@@ -86,8 +87,20 @@ export const displayModelId = (model: string) => {
     return "Whisper 1";
   }
 
+  if (model === "ink-whisper") {
+    return "Ink Whisper";
+  }
+
+  if (model === "ink-2") {
+    return "Ink 2";
+  }
+
   if (model === "gpt-4o-transcribe") {
     return "GPT-4o Transcribe";
+  }
+
+  if (model === "gpt-4o-transcribe-diarize") {
+    return "GPT-4o Transcribe Diarize";
   }
 
   if (model === "gpt-4o-mini-transcribe") {
@@ -116,6 +129,28 @@ export const displayModelId = (model: string) => {
 
   return model;
 };
+
+function isOnDeviceModelId(model: string) {
+  return (
+    model.startsWith("soniqo-") ||
+    model.startsWith("am-") ||
+    model.startsWith("Quantized")
+  );
+}
+
+export function displayModelLabel(model: string, displayName?: string) {
+  if (isOnDeviceModelId(model)) {
+    return "On device";
+  }
+
+  return displayName ?? displayModelId(model);
+}
+
+export function displayModelTitle(model: string, displayName?: string) {
+  const title = displayName ?? displayModelId(model);
+
+  return displayModelLabel(model, displayName) === title ? undefined : title;
+}
 
 export function formatModelSize(sizeBytes?: number | null) {
   if (!sizeBytes) {
@@ -151,21 +186,7 @@ const _PROVIDERS = [
       <Icon icon="simple-icons:deepgram" className="text-foreground size-4" />
     ),
     baseUrl: "https://api.deepgram.com/v1",
-    models: [
-      "nova-3-general",
-      "nova-3-medical",
-      "nova-2-general",
-      "nova-2-meeting",
-      "nova-2-phonecall",
-      "nova-2-finance",
-      "nova-2-conversationalai",
-      "nova-2-voicemail",
-      "nova-2-video",
-      "nova-2-medical",
-      "nova-2-drivethru",
-      "nova-2-automotive",
-      "nova-2-atc",
-    ],
+    models: ["nova-3-general", "nova-3-medical"],
     requirements: [{ kind: "requires_config", fields: ["api_key"] }],
   },
   {
@@ -173,7 +194,7 @@ const _PROVIDERS = [
     id: "assemblyai",
     displayName: "AssemblyAI",
     badge: null,
-    icon: <AssemblyAI size={12} style={{ height: 12, width: 12 }} />,
+    icon: <AssemblyAI size={16} style={{ height: 16, width: 16 }} />,
     baseUrl: "https://api.assemblyai.com",
     models: ["universal-3-pro", "u3-rt-pro"],
     requirements: [{ kind: "requires_config", fields: ["api_key"] }],
@@ -183,17 +204,48 @@ const _PROVIDERS = [
     id: "openai",
     displayName: "OpenAI",
     badge: "Batch only",
-    icon: <OpenAI size={16} />,
+    icon: <OpenAI size={14} />,
     baseUrl: "https://api.openai.com/v1",
-    models: ["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"],
+    models: [
+      "gpt-4o-transcribe-diarize",
+      "gpt-4o-transcribe",
+      "gpt-4o-mini-transcribe",
+      "whisper-1",
+    ],
     requirements: [{ kind: "requires_config", fields: ["api_key"] }],
+  },
+  {
+    disabled: false,
+    id: "cartesia",
+    displayName: "Cartesia",
+    badge: null,
+    icon: (
+      <ProviderBrandImage
+        src="/assets/cartesia-mark.svg"
+        alt="Cartesia"
+        className="size-4"
+      />
+    ),
+    baseUrl: "https://api.cartesia.ai",
+    models: ["ink-2"],
+    requirements: [{ kind: "requires_config", fields: ["api_key"] }],
+    links: {
+      models: {
+        label: "Cartesia STT docs",
+        url: "https://docs.cartesia.ai/api-reference/stt/transcribe",
+      },
+      setup: {
+        label: "API keys",
+        url: "https://play.cartesia.ai/keys",
+      },
+    },
   },
   {
     disabled: false,
     id: "cloudflare_workers_ai",
     displayName: "Cloudflare Workers AI",
     badge: null,
-    icon: <Icon icon="simple-icons:cloudflare" className="size-4" />,
+    icon: <Cloudflare size={14} />,
     baseUrl: undefined,
     models: ["nova-3"],
     requirements: [
@@ -217,9 +269,9 @@ const _PROVIDERS = [
     badge: null,
     icon: (
       <ProviderBrandImage
-        src="/assets/gladia.jpeg"
+        src="/assets/gladia-mark.svg"
         alt="Gladia"
-        className="size-4 rounded-xs"
+        className="size-4"
       />
     ),
     baseUrl: "https://api.gladia.io",
@@ -239,7 +291,7 @@ const _PROVIDERS = [
       />
     ),
     baseUrl: "https://api.soniox.com",
-    models: ["stt-v5", "stt-rt-v5"],
+    models: ["stt-rt-v5", "stt-rt-v4"],
     requirements: [{ kind: "requires_config", fields: ["api_key"] }],
   },
   {
@@ -257,7 +309,7 @@ const _PROVIDERS = [
     id: "mistral",
     displayName: "Mistral",
     badge: null,
-    icon: <Mistral size={16} />,
+    icon: <Mistral size={14} />,
     baseUrl: "https://api.mistral.ai/v1",
     models: ["voxtral-mini-2602", "voxtral-mini-transcribe-realtime-2602"],
     requirements: [{ kind: "requires_config", fields: ["api_key"] }],
@@ -271,7 +323,7 @@ const _PROVIDERS = [
       <ProviderBrandImage
         src="/assets/pyannote-logo-black.png"
         alt="pyannoteAI"
-        className="size-4"
+        className="size-5"
       />
     ),
     baseUrl: "https://api.pyannote.ai",
@@ -313,7 +365,7 @@ const _PROVIDERS = [
     id: "fireworks",
     displayName: "Fireworks",
     badge: null,
-    icon: <Fireworks size={16} />,
+    icon: <Fireworks size={14} />,
     baseUrl: "https://api.fireworks.ai",
     models: ["Default"],
     requirements: [{ kind: "requires_config", fields: ["api_key"] }],

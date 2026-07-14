@@ -17,8 +17,20 @@ const mocks = vi.hoisted(() => ({
   toggleLeftSidebar: vi.fn(),
   isTauri: vi.fn(() => true),
   startDragging: vi.fn().mockResolvedValue(undefined),
+  devtoolsPanelActionListeners: [] as Array<
+    (event: { payload: { action: string } }) => void
+  >,
+  windowsCommands: {
+    devtoolsPanelHide: vi.fn(async () => ({ status: "ok" as const })),
+    devtoolsPanelShow: vi.fn(async () => ({ status: "ok" as const })),
+  },
   canGoBack: false,
   canGoNext: false,
+  upcomingMeetingStatus: null as null | {
+    itemKey: string;
+    label: string;
+    title: string;
+  },
   leftSidebarExpanded: true,
   sidebarUpdateControl: {
     status: null as null | "available" | "downloading" | "ready" | "failed",
@@ -35,6 +47,12 @@ const mocks = vi.hoisted(() => ({
     pinned: false,
     slotId: "slot-1",
     type: "empty",
+  } as null | {
+    active: boolean;
+    id?: string;
+    pinned: boolean;
+    slotId: string;
+    type: string;
   },
 }));
 
@@ -48,8 +66,27 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 
-vi.mock("~/main/useTabsShortcuts", () => ({
-  useClassicMainTabsShortcuts: vi.fn(() => ({
+vi.mock("@hypr/plugin-windows", () => ({
+  commands: mocks.windowsCommands,
+  events: {
+    devtoolsPanelAction: {
+      listen: vi.fn(
+        async (listener: (event: { payload: { action: string } }) => void) => {
+          mocks.devtoolsPanelActionListeners.push(listener);
+          return () => {
+            mocks.devtoolsPanelActionListeners =
+              mocks.devtoolsPanelActionListeners.filter(
+                (candidate) => candidate !== listener,
+              );
+          };
+        },
+      ),
+    },
+  },
+}));
+
+vi.mock("~/main/useShortcuts", () => ({
+  useClassicMainShortcuts: vi.fn(() => ({
     runEscapeShortcut: mocks.runEscapeShortcut,
   })),
 }));
@@ -77,8 +114,21 @@ vi.mock("~/main/update-banner", () => ({
   useDesktopUpdateControl: () => mocks.sidebarUpdateControl,
 }));
 
+vi.mock("~/sidebar/timeline/upcoming-meeting", () => ({
+  useSidebarUpcomingMeetingStatus: () => mocks.upcomingMeetingStatus,
+}));
+
 vi.mock("~/main/shell-sidebar", () => ({
-  ClassicMainSidebar: () => <div data-testid="main-sidebar" />,
+  ClassicMainSidebar: ({
+    timelineHeader,
+  }: {
+    timelineHeader?: React.ReactNode;
+  }) => (
+    <div data-testid="main-sidebar">
+      {timelineHeader}
+      <div data-sidebar-timeline-scroll />
+    </div>
+  ),
 }));
 
 vi.mock("~/contexts/shell", () => ({
@@ -88,23 +138,6 @@ vi.mock("~/contexts/shell", () => ({
       toggleExpanded: mocks.toggleLeftSidebar,
     },
   }),
-}));
-
-vi.mock("~/session/components/bottom-accessory/global-live", () => ({
-  GlobalLiveTranscriptAccessory: ({
-    children,
-    currentTab,
-  }: {
-    children: React.ReactNode;
-    currentTab: { type: string } | null;
-  }) => (
-    <div
-      data-current-tab-type={currentTab?.type ?? ""}
-      data-testid="global-live-transcript-accessory"
-    >
-      {children}
-    </div>
-  ),
 }));
 
 vi.mock("~/shared/open-note-dialog", () => ({
@@ -149,8 +182,12 @@ describe("ClassicMainBody", () => {
     mocks.toggleLeftSidebar.mockClear();
     mocks.isTauri.mockReturnValue(true);
     mocks.startDragging.mockClear();
+    mocks.devtoolsPanelActionListeners = [];
+    mocks.windowsCommands.devtoolsPanelHide.mockClear();
+    mocks.windowsCommands.devtoolsPanelShow.mockClear();
     mocks.canGoBack = false;
     mocks.canGoNext = false;
+    mocks.upcomingMeetingStatus = null;
     mocks.leftSidebarExpanded = true;
     mocks.sidebarUpdateControl.status = null;
     mocks.sidebarUpdateControl.version = null;
@@ -180,7 +217,9 @@ describe("ClassicMainBody", () => {
     const newNoteButton = screen.getByRole("button", { name: "New note" });
     const chrome = sidebarToggle.parentElement?.parentElement;
     const chromeFrame = chrome?.parentElement;
-    const topArea = chrome?.parentElement?.parentElement;
+    const timelineHeader = document.querySelector<HTMLElement>(
+      "[data-sidebar-timeline-header]",
+    );
 
     fireEvent.click(searchButton);
     fireEvent.click(newNoteButton);
@@ -196,13 +235,13 @@ describe("ClassicMainBody", () => {
     expect(sidebarToggle.parentElement?.className.split(" ")).not.toContain(
       "gap-0.5",
     );
-    expect(chrome?.className).toContain("justify-between");
+    expect(chrome?.className).toContain("items-center");
     expect(chrome?.className).toContain("w-full");
+    expect(chromeFrame).toBe(timelineHeader);
     expect(chromeFrame?.className).toContain("pr-1");
     expect(chromeFrame?.className).not.toContain("pr-3");
-    expect(topArea?.className).toContain("h-12");
-    expect(topArea?.className).toContain("absolute");
-    expect(topArea?.className).toContain("left-0");
+    expect(timelineHeader?.className).toContain("h-9");
+    expect(timelineHeader?.className).not.toContain("absolute");
     expect(chrome?.hasAttribute("data-tauri-drag-region")).toBe(true);
     expect(
       sidebarToggle.parentElement?.hasAttribute("data-tauri-drag-region"),
@@ -234,9 +273,8 @@ describe("ClassicMainBody", () => {
 
     expect(screen.queryByTestId("timeline-update-banner")).toBeNull();
     expect(screen.queryByTestId("toast-area")).toBeNull();
-    expect(firstBodyChild?.className).toContain(
-      "flex min-h-0 min-w-0 flex-1 gap-1",
-    );
+    expect(firstBodyChild?.className).toContain("min-h-0 flex-1");
+    expect(firstBodyChild?.className).toContain("overflow-hidden");
     expect(firstBodyChild?.hasAttribute("data-tauri-drag-region")).toBe(false);
     expect(screen.getByTestId("main-tab-content").textContent).toContain(
       "onboarding",
@@ -262,42 +300,58 @@ describe("ClassicMainBody", () => {
     expect(topArea?.className).toContain("h-12");
     expect(topArea?.className).toContain("left-1");
     expect(topArea?.className).toContain("pointer-events-none");
-    expect(contentRow?.className).toContain(
-      "flex min-h-0 min-w-0 flex-1 gap-1",
-    );
+    expect(contentRow?.className).toContain("min-h-0 flex-1");
+    expect(contentRow?.className).toContain("overflow-hidden");
     expect(contentRow?.hasAttribute("data-tauri-drag-region")).toBe(false);
     expect(mocks.toggleLeftSidebar).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the update button at the far end of expanded sidebar chrome", () => {
+  it("shows the update button in the expanded sidebar control group", () => {
     mocks.sidebarUpdateControl.status = "available";
     mocks.sidebarUpdateControl.version = "1.0.34";
 
     render(<ClassicMainBody />);
 
     const sidebarToggle = screen.getByRole("button", { name: "Hide sidebar" });
+    const searchButton = screen.getByRole("button", { name: "Search" });
+    const newNoteButton = screen.getByRole("button", { name: "New note" });
+    const updateButton = screen.getByTestId("sidebar-update-button");
     const chrome = sidebarToggle.parentElement?.parentElement;
     const chromeFrame = chrome?.parentElement;
+    const timelineHeader = document.querySelector<HTMLElement>(
+      "[data-sidebar-timeline-header]",
+    );
 
-    expect(screen.getByTestId("sidebar-update-button")).toBeTruthy();
-    expect(chrome?.className).toContain("justify-between");
+    expect(updateButton).toBeTruthy();
+    expect(updateButton.parentElement).toBe(sidebarToggle.parentElement);
+    expect(searchButton.compareDocumentPosition(newNoteButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(newNoteButton.compareDocumentPosition(updateButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(searchButton.parentElement).toBe(sidebarToggle.parentElement);
+    expect(newNoteButton.parentElement).toBe(sidebarToggle.parentElement);
+    expect(chrome?.className).toContain("items-center");
+    expect(chromeFrame).toBe(timelineHeader);
     expect(chromeFrame?.className).toContain("pr-1");
     expect(chromeFrame?.className).not.toContain("pr-3");
-    expect(chrome?.lastElementChild?.getAttribute("data-testid")).toBe(
-      "sidebar-update-button",
-    );
     expect(
       within(sidebarToggle).queryByTestId("collapsed-sidebar-update-badge"),
     ).toBeNull();
   });
 
-  it("shows ready updates in the far-right sidebar chrome slot", () => {
+  it("shows ready updates in the expanded sidebar control group", () => {
     mocks.sidebarUpdateControl.status = "ready";
     mocks.sidebarUpdateControl.version = "1.0.34";
 
     render(<ClassicMainBody />);
 
-    expect(screen.getByTestId("sidebar-update-button")).toBeTruthy();
+    const sidebarToggle = screen.getByRole("button", { name: "Hide sidebar" });
+    const updateButton = screen.getByTestId("sidebar-update-button");
+
+    expect(updateButton).toBeTruthy();
+    expect(updateButton.parentElement).toBe(sidebarToggle.parentElement);
   });
 
   it("shows an update badge on the collapsed sidebar toggle", () => {
@@ -312,10 +366,68 @@ describe("ClassicMainBody", () => {
     fireEvent.click(sidebarToggle);
 
     expect(screen.queryByTestId("sidebar-update-button")).toBeNull();
-    expect(
-      within(sidebarToggle).getByTestId("collapsed-sidebar-update-badge"),
-    ).toBeTruthy();
+    const badge = within(sidebarToggle).getByTestId(
+      "collapsed-sidebar-update-badge",
+    );
+
+    expect(badge).toBeTruthy();
+    expect(badge.className.split(" ")).toContain("bg-blue-500");
+    expect(badge.className.split(" ")).not.toContain("bg-red-500");
     expect(mocks.toggleLeftSidebar).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a red upcoming meeting badge on the collapsed sidebar toggle", () => {
+    mocks.leftSidebarExpanded = false;
+    mocks.sidebarUpdateControl.status = "available";
+    mocks.sidebarUpdateControl.version = "1.0.34";
+    mocks.upcomingMeetingStatus = {
+      itemKey: "session-upcoming",
+      label: "Starts in 3m",
+      title: "Devtool design sync",
+    };
+
+    render(<ClassicMainBody />);
+
+    const sidebarToggle = screen.getByRole("button", { name: "Show sidebar" });
+    const badge = within(sidebarToggle).getByTestId(
+      "collapsed-sidebar-upcoming-meeting-badge",
+    );
+
+    expect(badge).toBeTruthy();
+    expect(badge.className.split(" ")).toContain("bg-red-500");
+    expect(badge.className.split(" ")).not.toContain("bg-blue-500");
+    expect(
+      within(sidebarToggle).queryByTestId("collapsed-sidebar-update-badge"),
+    ).toBeNull();
+  });
+
+  it("hides the red upcoming meeting badge when that note is already open", () => {
+    mocks.leftSidebarExpanded = false;
+    mocks.currentTab = {
+      active: true,
+      id: "upcoming",
+      pinned: false,
+      slotId: "slot-1",
+      type: "sessions",
+    };
+    mocks.upcomingMeetingStatus = {
+      itemKey: "session-upcoming",
+      label: "Starts in 3m",
+      title: "Devtool design sync",
+    };
+
+    render(<ClassicMainBody />);
+
+    const sidebarToggle = screen.getByRole("button", { name: "Show sidebar" });
+
+    expect(
+      within(sidebarToggle).queryByTestId(
+        "collapsed-sidebar-upcoming-meeting-badge",
+      ),
+    ).toBeNull();
+    expect(
+      within(sidebarToggle).queryByTestId("collapsed-sidebar-update-badge"),
+    ).toBeNull();
   });
 
   it("keeps sidebar chrome for changelog tabs", () => {
@@ -330,7 +442,7 @@ describe("ClassicMainBody", () => {
 
     const sidebarToggle = screen.getByRole("button", { name: "Hide sidebar" });
     const chrome = sidebarToggle.parentElement?.parentElement;
-    const topArea = chrome?.parentElement?.parentElement;
+    const timelineHeader = chrome?.parentElement;
 
     expect(screen.queryByTestId("timeline-update-banner")).toBeNull();
     expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
@@ -340,8 +452,8 @@ describe("ClassicMainBody", () => {
     expect(sidebarToggle.parentElement?.className.split(" ")).not.toContain(
       "gap-0.5",
     );
-    expect(topArea?.className).toContain("h-12");
-    expect(topArea?.className).toContain("absolute");
+    expect(timelineHeader?.className).toContain("h-9");
+    expect(timelineHeader?.className).not.toContain("absolute");
     expect(screen.getByTestId("main-tab-content").textContent).toContain(
       "changelog",
     );

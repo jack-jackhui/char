@@ -8,20 +8,24 @@ export function chatPanelClassNames(): string {
   return "bg-card text-card-foreground";
 }
 
+export function chatFloatingPanelClassNames(): string {
+  return "bg-[#f4f4f5] text-card-foreground dark:bg-[#202020]";
+}
+
 export function chatPanelBorderClassNames(): string {
   return "border-border";
 }
 
 export function chatFloatingPanelShellClassNames(): string {
-  return "bg-card text-card-foreground rounded-2xl border-2 border-border shadow-[0_16px_48px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)]";
+  return "bg-[#f4f4f5] text-card-foreground rounded-[24px] border border-border/70 shadow-[0_32px_84px_rgba(0,0,0,0.32)] dark:border-white/10 dark:bg-[#202020] dark:shadow-[0_36px_96px_rgba(0,0,0,0.72)]";
 }
 
 export function chatElevatedSurfaceClassNames(): string {
-  return "bg-accent text-accent-foreground border-border";
+  return "bg-card text-card-foreground border-border";
 }
 
 export function chatInputEditorClassNames(): string {
-  return "chat-input-editor text-accent-foreground";
+  return "chat-input-editor text-card-foreground";
 }
 
 export function chatSendButtonDisabledClassNames(): string {

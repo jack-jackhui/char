@@ -10,29 +10,25 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as UpdatePasswordRouteImport } from './routes/update-password'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
-import { Route as FoundersRouteImport } from './routes/founders'
+import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as DiscordRouteImport } from './routes/discord'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ViewRouteRouteImport } from './routes/_view/route'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChangelogIndexRouteImport } from './routes/changelog/index'
 import { Route as BlogIndexRouteImport } from './routes/blog/index'
-import { Route as LegalSlugRouteImport } from './routes/legal/$slug'
 import { Route as ChangelogVersionRouteImport } from './routes/changelog/$version'
 import { Route as BlogSlugRouteImport } from './routes/blog/$slug'
 import { Route as ApiTemplatesRouteImport } from './routes/api/templates'
 import { Route as ApiShortcutsRouteImport } from './routes/api/shortcuts'
 import { Route as ApiMediaUploadRouteImport } from './routes/api/media-upload'
-import { Route as ViewPricingRouteImport } from './routes/_view/pricing'
 import { Route as ViewAppRouteRouteImport } from './routes/_view/app/route'
-import { Route as ViewDownloadIndexRouteImport } from './routes/_view/download/index'
 import { Route as ViewAppIndexRouteImport } from './routes/_view/app/index'
 import { Route as ApiWebhooksSlackInteractiveRouteImport } from './routes/api/webhooks/slack-interactive'
 import { Route as ApiTweetIdRouteImport } from './routes/api/tweet.$id'
 import { Route as ApiAssetsSplatRouteImport } from './routes/api/assets.$'
-import { Route as ViewDownloadWindowsRouteImport } from './routes/_view/download/windows'
-import { Route as ViewDownloadLinuxDebRouteImport } from './routes/_view/download/linux-deb'
-import { Route as ViewDownloadLinuxAppimageRouteImport } from './routes/_view/download/linux-appimage'
 import { Route as ViewDownloadAppleSiliconRouteImport } from './routes/_view/download/apple-silicon'
 import { Route as ViewDownloadAppleIntelRouteImport } from './routes/_view/download/apple-intel'
 import { Route as ViewCallbackSignoutRouteImport } from './routes/_view/callback/signout'
@@ -44,6 +40,7 @@ import { Route as ViewAppPortalRouteImport } from './routes/_view/app/portal'
 import { Route as ViewAppIntegrationRouteImport } from './routes/_view/app/integration'
 import { Route as ViewAppCheckoutRouteImport } from './routes/_view/app/checkout'
 import { Route as ViewAppAccountRouteImport } from './routes/_view/app/account'
+import { Route as ApiOgBlogSlugRouteImport } from './routes/api/og/blog/$slug'
 import { Route as ApiAdminStarsResearchRouteImport } from './routes/api/admin/stars/research'
 import { Route as ApiAdminStarsPipelineRouteImport } from './routes/api/admin/stars/pipeline'
 import { Route as ApiAdminStarsLeadsRouteImport } from './routes/api/admin/stars/leads'
@@ -61,7 +58,6 @@ import { Route as ApiAdminKanbanProjectsRouteImport } from './routes/api/admin/k
 import { Route as ApiAdminKanbanItemsRouteImport } from './routes/api/admin/kanban/items'
 import { Route as ApiAdminKanbanDeleteRouteImport } from './routes/api/admin/kanban/delete'
 import { Route as ApiAdminKanbanCreateRouteImport } from './routes/api/admin/kanban/create'
-import { Route as ApiAdminImportGoogleDocsRouteImport } from './routes/api/admin/import/google-docs'
 import { Route as ApiAdminContentSaveRouteImport } from './routes/api/admin/content/save'
 import { Route as ApiAdminContentRenameRouteImport } from './routes/api/admin/content/rename'
 import { Route as ApiAdminContentPublishRouteImport } from './routes/api/admin/content/publish'
@@ -81,14 +77,24 @@ const UpdatePasswordRoute = UpdatePasswordRouteImport.update({
   path: '/update-password',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
-const FoundersRoute = FoundersRouteImport.update({
-  id: '/founders',
-  path: '/founders',
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DiscordRoute = DiscordRouteImport.update({
+  id: '/discord',
+  path: '/discord',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthRoute = AuthRouteImport.update({
@@ -113,11 +119,6 @@ const ChangelogIndexRoute = ChangelogIndexRouteImport.update({
 const BlogIndexRoute = BlogIndexRouteImport.update({
   id: '/blog/',
   path: '/blog/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LegalSlugRoute = LegalSlugRouteImport.update({
-  id: '/legal/$slug',
-  path: '/legal/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChangelogVersionRoute = ChangelogVersionRouteImport.update({
@@ -145,19 +146,9 @@ const ApiMediaUploadRoute = ApiMediaUploadRouteImport.update({
   path: '/api/media-upload',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ViewPricingRoute = ViewPricingRouteImport.update({
-  id: '/pricing',
-  path: '/pricing',
-  getParentRoute: () => ViewRouteRoute,
-} as any)
 const ViewAppRouteRoute = ViewAppRouteRouteImport.update({
   id: '/app',
   path: '/app',
-  getParentRoute: () => ViewRouteRoute,
-} as any)
-const ViewDownloadIndexRoute = ViewDownloadIndexRouteImport.update({
-  id: '/download/',
-  path: '/download/',
   getParentRoute: () => ViewRouteRoute,
 } as any)
 const ViewAppIndexRoute = ViewAppIndexRouteImport.update({
@@ -181,22 +172,6 @@ const ApiAssetsSplatRoute = ApiAssetsSplatRouteImport.update({
   path: '/api/assets/$',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ViewDownloadWindowsRoute = ViewDownloadWindowsRouteImport.update({
-  id: '/download/windows',
-  path: '/download/windows',
-  getParentRoute: () => ViewRouteRoute,
-} as any)
-const ViewDownloadLinuxDebRoute = ViewDownloadLinuxDebRouteImport.update({
-  id: '/download/linux-deb',
-  path: '/download/linux-deb',
-  getParentRoute: () => ViewRouteRoute,
-} as any)
-const ViewDownloadLinuxAppimageRoute =
-  ViewDownloadLinuxAppimageRouteImport.update({
-    id: '/download/linux-appimage',
-    path: '/download/linux-appimage',
-    getParentRoute: () => ViewRouteRoute,
-  } as any)
 const ViewDownloadAppleSiliconRoute =
   ViewDownloadAppleSiliconRouteImport.update({
     id: '/download/apple-silicon',
@@ -252,6 +227,11 @@ const ViewAppAccountRoute = ViewAppAccountRouteImport.update({
   id: '/account',
   path: '/account',
   getParentRoute: () => ViewAppRouteRoute,
+} as any)
+const ApiOgBlogSlugRoute = ApiOgBlogSlugRouteImport.update({
+  id: '/api/og/blog/$slug',
+  path: '/api/og/blog/$slug',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAdminStarsResearchRoute = ApiAdminStarsResearchRouteImport.update({
   id: '/api/admin/stars/research',
@@ -339,12 +319,6 @@ const ApiAdminKanbanCreateRoute = ApiAdminKanbanCreateRouteImport.update({
   path: '/api/admin/kanban/create',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiAdminImportGoogleDocsRoute =
-  ApiAdminImportGoogleDocsRouteImport.update({
-    id: '/api/admin/import/google-docs',
-    path: '/api/admin/import/google-docs',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiAdminContentSaveRoute = ApiAdminContentSaveRouteImport.update({
   id: '/api/admin/content/save',
   path: '/api/admin/content/save',
@@ -418,17 +392,17 @@ const ApiAdminBlogUploadImageRoute = ApiAdminBlogUploadImageRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
-  '/founders': typeof FoundersRoute
+  '/discord': typeof DiscordRoute
+  '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/terms': typeof TermsRoute
   '/update-password': typeof UpdatePasswordRoute
   '/app': typeof ViewAppRouteRouteWithChildren
-  '/pricing': typeof ViewPricingRoute
   '/api/media-upload': typeof ApiMediaUploadRoute
   '/api/shortcuts': typeof ApiShortcutsRoute
   '/api/templates': typeof ApiTemplatesRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/changelog/$version': typeof ChangelogVersionRoute
-  '/legal/$slug': typeof LegalSlugRoute
   '/blog/': typeof BlogIndexRoute
   '/changelog/': typeof ChangelogIndexRoute
   '/app/account': typeof ViewAppAccountRoute
@@ -442,14 +416,10 @@ export interface FileRoutesByFullPath {
   '/callback/signout': typeof ViewCallbackSignoutRoute
   '/download/apple-intel': typeof ViewDownloadAppleIntelRoute
   '/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
-  '/download/linux-appimage': typeof ViewDownloadLinuxAppimageRoute
-  '/download/linux-deb': typeof ViewDownloadLinuxDebRoute
-  '/download/windows': typeof ViewDownloadWindowsRoute
   '/api/assets/$': typeof ApiAssetsSplatRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
   '/api/webhooks/slack-interactive': typeof ApiWebhooksSlackInteractiveRoute
   '/app/': typeof ViewAppIndexRoute
-  '/download/': typeof ViewDownloadIndexRoute
   '/api/admin/blog/upload-image': typeof ApiAdminBlogUploadImageRoute
   '/api/admin/content/audit': typeof ApiAdminContentAuditRoute
   '/api/admin/content/create': typeof ApiAdminContentCreateRoute
@@ -463,7 +433,6 @@ export interface FileRoutesByFullPath {
   '/api/admin/content/publish': typeof ApiAdminContentPublishRoute
   '/api/admin/content/rename': typeof ApiAdminContentRenameRoute
   '/api/admin/content/save': typeof ApiAdminContentSaveRoute
-  '/api/admin/import/google-docs': typeof ApiAdminImportGoogleDocsRoute
   '/api/admin/kanban/create': typeof ApiAdminKanbanCreateRoute
   '/api/admin/kanban/delete': typeof ApiAdminKanbanDeleteRoute
   '/api/admin/kanban/items': typeof ApiAdminKanbanItemsRoute
@@ -481,20 +450,21 @@ export interface FileRoutesByFullPath {
   '/api/admin/stars/leads': typeof ApiAdminStarsLeadsRoute
   '/api/admin/stars/pipeline': typeof ApiAdminStarsPipelineRoute
   '/api/admin/stars/research': typeof ApiAdminStarsResearchRoute
+  '/api/og/blog/$slug': typeof ApiOgBlogSlugRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
-  '/founders': typeof FoundersRoute
+  '/discord': typeof DiscordRoute
+  '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/terms': typeof TermsRoute
   '/update-password': typeof UpdatePasswordRoute
-  '/pricing': typeof ViewPricingRoute
   '/api/media-upload': typeof ApiMediaUploadRoute
   '/api/shortcuts': typeof ApiShortcutsRoute
   '/api/templates': typeof ApiTemplatesRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/changelog/$version': typeof ChangelogVersionRoute
-  '/legal/$slug': typeof LegalSlugRoute
   '/blog': typeof BlogIndexRoute
   '/changelog': typeof ChangelogIndexRoute
   '/app/account': typeof ViewAppAccountRoute
@@ -508,14 +478,10 @@ export interface FileRoutesByTo {
   '/callback/signout': typeof ViewCallbackSignoutRoute
   '/download/apple-intel': typeof ViewDownloadAppleIntelRoute
   '/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
-  '/download/linux-appimage': typeof ViewDownloadLinuxAppimageRoute
-  '/download/linux-deb': typeof ViewDownloadLinuxDebRoute
-  '/download/windows': typeof ViewDownloadWindowsRoute
   '/api/assets/$': typeof ApiAssetsSplatRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
   '/api/webhooks/slack-interactive': typeof ApiWebhooksSlackInteractiveRoute
   '/app': typeof ViewAppIndexRoute
-  '/download': typeof ViewDownloadIndexRoute
   '/api/admin/blog/upload-image': typeof ApiAdminBlogUploadImageRoute
   '/api/admin/content/audit': typeof ApiAdminContentAuditRoute
   '/api/admin/content/create': typeof ApiAdminContentCreateRoute
@@ -529,7 +495,6 @@ export interface FileRoutesByTo {
   '/api/admin/content/publish': typeof ApiAdminContentPublishRoute
   '/api/admin/content/rename': typeof ApiAdminContentRenameRoute
   '/api/admin/content/save': typeof ApiAdminContentSaveRoute
-  '/api/admin/import/google-docs': typeof ApiAdminImportGoogleDocsRoute
   '/api/admin/kanban/create': typeof ApiAdminKanbanCreateRoute
   '/api/admin/kanban/delete': typeof ApiAdminKanbanDeleteRoute
   '/api/admin/kanban/items': typeof ApiAdminKanbanItemsRoute
@@ -547,23 +512,24 @@ export interface FileRoutesByTo {
   '/api/admin/stars/leads': typeof ApiAdminStarsLeadsRoute
   '/api/admin/stars/pipeline': typeof ApiAdminStarsPipelineRoute
   '/api/admin/stars/research': typeof ApiAdminStarsResearchRoute
+  '/api/og/blog/$slug': typeof ApiOgBlogSlugRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_view': typeof ViewRouteRouteWithChildren
   '/auth': typeof AuthRoute
-  '/founders': typeof FoundersRoute
+  '/discord': typeof DiscordRoute
+  '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/terms': typeof TermsRoute
   '/update-password': typeof UpdatePasswordRoute
   '/_view/app': typeof ViewAppRouteRouteWithChildren
-  '/_view/pricing': typeof ViewPricingRoute
   '/api/media-upload': typeof ApiMediaUploadRoute
   '/api/shortcuts': typeof ApiShortcutsRoute
   '/api/templates': typeof ApiTemplatesRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/changelog/$version': typeof ChangelogVersionRoute
-  '/legal/$slug': typeof LegalSlugRoute
   '/blog/': typeof BlogIndexRoute
   '/changelog/': typeof ChangelogIndexRoute
   '/_view/app/account': typeof ViewAppAccountRoute
@@ -577,14 +543,10 @@ export interface FileRoutesById {
   '/_view/callback/signout': typeof ViewCallbackSignoutRoute
   '/_view/download/apple-intel': typeof ViewDownloadAppleIntelRoute
   '/_view/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
-  '/_view/download/linux-appimage': typeof ViewDownloadLinuxAppimageRoute
-  '/_view/download/linux-deb': typeof ViewDownloadLinuxDebRoute
-  '/_view/download/windows': typeof ViewDownloadWindowsRoute
   '/api/assets/$': typeof ApiAssetsSplatRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
   '/api/webhooks/slack-interactive': typeof ApiWebhooksSlackInteractiveRoute
   '/_view/app/': typeof ViewAppIndexRoute
-  '/_view/download/': typeof ViewDownloadIndexRoute
   '/api/admin/blog/upload-image': typeof ApiAdminBlogUploadImageRoute
   '/api/admin/content/audit': typeof ApiAdminContentAuditRoute
   '/api/admin/content/create': typeof ApiAdminContentCreateRoute
@@ -598,7 +560,6 @@ export interface FileRoutesById {
   '/api/admin/content/publish': typeof ApiAdminContentPublishRoute
   '/api/admin/content/rename': typeof ApiAdminContentRenameRoute
   '/api/admin/content/save': typeof ApiAdminContentSaveRoute
-  '/api/admin/import/google-docs': typeof ApiAdminImportGoogleDocsRoute
   '/api/admin/kanban/create': typeof ApiAdminKanbanCreateRoute
   '/api/admin/kanban/delete': typeof ApiAdminKanbanDeleteRoute
   '/api/admin/kanban/items': typeof ApiAdminKanbanItemsRoute
@@ -616,23 +577,24 @@ export interface FileRoutesById {
   '/api/admin/stars/leads': typeof ApiAdminStarsLeadsRoute
   '/api/admin/stars/pipeline': typeof ApiAdminStarsPipelineRoute
   '/api/admin/stars/research': typeof ApiAdminStarsResearchRoute
+  '/api/og/blog/$slug': typeof ApiOgBlogSlugRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/auth'
-    | '/founders'
+    | '/discord'
+    | '/privacy'
     | '/reset-password'
+    | '/terms'
     | '/update-password'
     | '/app'
-    | '/pricing'
     | '/api/media-upload'
     | '/api/shortcuts'
     | '/api/templates'
     | '/blog/$slug'
     | '/changelog/$version'
-    | '/legal/$slug'
     | '/blog/'
     | '/changelog/'
     | '/app/account'
@@ -646,14 +608,10 @@ export interface FileRouteTypes {
     | '/callback/signout'
     | '/download/apple-intel'
     | '/download/apple-silicon'
-    | '/download/linux-appimage'
-    | '/download/linux-deb'
-    | '/download/windows'
     | '/api/assets/$'
     | '/api/tweet/$id'
     | '/api/webhooks/slack-interactive'
     | '/app/'
-    | '/download/'
     | '/api/admin/blog/upload-image'
     | '/api/admin/content/audit'
     | '/api/admin/content/create'
@@ -667,7 +625,6 @@ export interface FileRouteTypes {
     | '/api/admin/content/publish'
     | '/api/admin/content/rename'
     | '/api/admin/content/save'
-    | '/api/admin/import/google-docs'
     | '/api/admin/kanban/create'
     | '/api/admin/kanban/delete'
     | '/api/admin/kanban/items'
@@ -685,20 +642,21 @@ export interface FileRouteTypes {
     | '/api/admin/stars/leads'
     | '/api/admin/stars/pipeline'
     | '/api/admin/stars/research'
+    | '/api/og/blog/$slug'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/auth'
-    | '/founders'
+    | '/discord'
+    | '/privacy'
     | '/reset-password'
+    | '/terms'
     | '/update-password'
-    | '/pricing'
     | '/api/media-upload'
     | '/api/shortcuts'
     | '/api/templates'
     | '/blog/$slug'
     | '/changelog/$version'
-    | '/legal/$slug'
     | '/blog'
     | '/changelog'
     | '/app/account'
@@ -712,14 +670,10 @@ export interface FileRouteTypes {
     | '/callback/signout'
     | '/download/apple-intel'
     | '/download/apple-silicon'
-    | '/download/linux-appimage'
-    | '/download/linux-deb'
-    | '/download/windows'
     | '/api/assets/$'
     | '/api/tweet/$id'
     | '/api/webhooks/slack-interactive'
     | '/app'
-    | '/download'
     | '/api/admin/blog/upload-image'
     | '/api/admin/content/audit'
     | '/api/admin/content/create'
@@ -733,7 +687,6 @@ export interface FileRouteTypes {
     | '/api/admin/content/publish'
     | '/api/admin/content/rename'
     | '/api/admin/content/save'
-    | '/api/admin/import/google-docs'
     | '/api/admin/kanban/create'
     | '/api/admin/kanban/delete'
     | '/api/admin/kanban/items'
@@ -751,22 +704,23 @@ export interface FileRouteTypes {
     | '/api/admin/stars/leads'
     | '/api/admin/stars/pipeline'
     | '/api/admin/stars/research'
+    | '/api/og/blog/$slug'
   id:
     | '__root__'
     | '/'
     | '/_view'
     | '/auth'
-    | '/founders'
+    | '/discord'
+    | '/privacy'
     | '/reset-password'
+    | '/terms'
     | '/update-password'
     | '/_view/app'
-    | '/_view/pricing'
     | '/api/media-upload'
     | '/api/shortcuts'
     | '/api/templates'
     | '/blog/$slug'
     | '/changelog/$version'
-    | '/legal/$slug'
     | '/blog/'
     | '/changelog/'
     | '/_view/app/account'
@@ -780,14 +734,10 @@ export interface FileRouteTypes {
     | '/_view/callback/signout'
     | '/_view/download/apple-intel'
     | '/_view/download/apple-silicon'
-    | '/_view/download/linux-appimage'
-    | '/_view/download/linux-deb'
-    | '/_view/download/windows'
     | '/api/assets/$'
     | '/api/tweet/$id'
     | '/api/webhooks/slack-interactive'
     | '/_view/app/'
-    | '/_view/download/'
     | '/api/admin/blog/upload-image'
     | '/api/admin/content/audit'
     | '/api/admin/content/create'
@@ -801,7 +751,6 @@ export interface FileRouteTypes {
     | '/api/admin/content/publish'
     | '/api/admin/content/rename'
     | '/api/admin/content/save'
-    | '/api/admin/import/google-docs'
     | '/api/admin/kanban/create'
     | '/api/admin/kanban/delete'
     | '/api/admin/kanban/items'
@@ -819,21 +768,23 @@ export interface FileRouteTypes {
     | '/api/admin/stars/leads'
     | '/api/admin/stars/pipeline'
     | '/api/admin/stars/research'
+    | '/api/og/blog/$slug'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ViewRouteRoute: typeof ViewRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
-  FoundersRoute: typeof FoundersRoute
+  DiscordRoute: typeof DiscordRoute
+  PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  TermsRoute: typeof TermsRoute
   UpdatePasswordRoute: typeof UpdatePasswordRoute
   ApiMediaUploadRoute: typeof ApiMediaUploadRoute
   ApiShortcutsRoute: typeof ApiShortcutsRoute
   ApiTemplatesRoute: typeof ApiTemplatesRoute
   BlogSlugRoute: typeof BlogSlugRoute
   ChangelogVersionRoute: typeof ChangelogVersionRoute
-  LegalSlugRoute: typeof LegalSlugRoute
   BlogIndexRoute: typeof BlogIndexRoute
   ChangelogIndexRoute: typeof ChangelogIndexRoute
   ApiAssetsSplatRoute: typeof ApiAssetsSplatRoute
@@ -852,7 +803,6 @@ export interface RootRouteChildren {
   ApiAdminContentPublishRoute: typeof ApiAdminContentPublishRoute
   ApiAdminContentRenameRoute: typeof ApiAdminContentRenameRoute
   ApiAdminContentSaveRoute: typeof ApiAdminContentSaveRoute
-  ApiAdminImportGoogleDocsRoute: typeof ApiAdminImportGoogleDocsRoute
   ApiAdminKanbanCreateRoute: typeof ApiAdminKanbanCreateRoute
   ApiAdminKanbanDeleteRoute: typeof ApiAdminKanbanDeleteRoute
   ApiAdminKanbanItemsRoute: typeof ApiAdminKanbanItemsRoute
@@ -870,6 +820,7 @@ export interface RootRouteChildren {
   ApiAdminStarsLeadsRoute: typeof ApiAdminStarsLeadsRoute
   ApiAdminStarsPipelineRoute: typeof ApiAdminStarsPipelineRoute
   ApiAdminStarsResearchRoute: typeof ApiAdminStarsResearchRoute
+  ApiOgBlogSlugRoute: typeof ApiOgBlogSlugRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -881,6 +832,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UpdatePasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/reset-password': {
       id: '/reset-password'
       path: '/reset-password'
@@ -888,11 +846,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/founders': {
-      id: '/founders'
-      path: '/founders'
-      fullPath: '/founders'
-      preLoaderRoute: typeof FoundersRouteImport
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/discord': {
+      id: '/discord'
+      path: '/discord'
+      fullPath: '/discord'
+      preLoaderRoute: typeof DiscordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth': {
@@ -930,13 +895,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BlogIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/legal/$slug': {
-      id: '/legal/$slug'
-      path: '/legal/$slug'
-      fullPath: '/legal/$slug'
-      preLoaderRoute: typeof LegalSlugRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/changelog/$version': {
       id: '/changelog/$version'
       path: '/changelog/$version'
@@ -972,25 +930,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMediaUploadRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_view/pricing': {
-      id: '/_view/pricing'
-      path: '/pricing'
-      fullPath: '/pricing'
-      preLoaderRoute: typeof ViewPricingRouteImport
-      parentRoute: typeof ViewRouteRoute
-    }
     '/_view/app': {
       id: '/_view/app'
       path: '/app'
       fullPath: '/app'
       preLoaderRoute: typeof ViewAppRouteRouteImport
-      parentRoute: typeof ViewRouteRoute
-    }
-    '/_view/download/': {
-      id: '/_view/download/'
-      path: '/download'
-      fullPath: '/download/'
-      preLoaderRoute: typeof ViewDownloadIndexRouteImport
       parentRoute: typeof ViewRouteRoute
     }
     '/_view/app/': {
@@ -1020,27 +964,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/assets/$'
       preLoaderRoute: typeof ApiAssetsSplatRouteImport
       parentRoute: typeof rootRouteImport
-    }
-    '/_view/download/windows': {
-      id: '/_view/download/windows'
-      path: '/download/windows'
-      fullPath: '/download/windows'
-      preLoaderRoute: typeof ViewDownloadWindowsRouteImport
-      parentRoute: typeof ViewRouteRoute
-    }
-    '/_view/download/linux-deb': {
-      id: '/_view/download/linux-deb'
-      path: '/download/linux-deb'
-      fullPath: '/download/linux-deb'
-      preLoaderRoute: typeof ViewDownloadLinuxDebRouteImport
-      parentRoute: typeof ViewRouteRoute
-    }
-    '/_view/download/linux-appimage': {
-      id: '/_view/download/linux-appimage'
-      path: '/download/linux-appimage'
-      fullPath: '/download/linux-appimage'
-      preLoaderRoute: typeof ViewDownloadLinuxAppimageRouteImport
-      parentRoute: typeof ViewRouteRoute
     }
     '/_view/download/apple-silicon': {
       id: '/_view/download/apple-silicon'
@@ -1118,6 +1041,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/app/account'
       preLoaderRoute: typeof ViewAppAccountRouteImport
       parentRoute: typeof ViewAppRouteRoute
+    }
+    '/api/og/blog/$slug': {
+      id: '/api/og/blog/$slug'
+      path: '/api/og/blog/$slug'
+      fullPath: '/api/og/blog/$slug'
+      preLoaderRoute: typeof ApiOgBlogSlugRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/admin/stars/research': {
       id: '/api/admin/stars/research'
@@ -1238,13 +1168,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAdminKanbanCreateRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/admin/import/google-docs': {
-      id: '/api/admin/import/google-docs'
-      path: '/api/admin/import/google-docs'
-      fullPath: '/api/admin/import/google-docs'
-      preLoaderRoute: typeof ApiAdminImportGoogleDocsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/admin/content/save': {
       id: '/api/admin/content/save'
       path: '/api/admin/content/save'
@@ -1363,32 +1286,22 @@ const ViewAppRouteRouteWithChildren = ViewAppRouteRoute._addFileChildren(
 
 interface ViewRouteRouteChildren {
   ViewAppRouteRoute: typeof ViewAppRouteRouteWithChildren
-  ViewPricingRoute: typeof ViewPricingRoute
   ViewCallbackAuthRoute: typeof ViewCallbackAuthRoute
   ViewCallbackBillingRoute: typeof ViewCallbackBillingRoute
   ViewCallbackIntegrationRoute: typeof ViewCallbackIntegrationRoute
   ViewCallbackSignoutRoute: typeof ViewCallbackSignoutRoute
   ViewDownloadAppleIntelRoute: typeof ViewDownloadAppleIntelRoute
   ViewDownloadAppleSiliconRoute: typeof ViewDownloadAppleSiliconRoute
-  ViewDownloadLinuxAppimageRoute: typeof ViewDownloadLinuxAppimageRoute
-  ViewDownloadLinuxDebRoute: typeof ViewDownloadLinuxDebRoute
-  ViewDownloadWindowsRoute: typeof ViewDownloadWindowsRoute
-  ViewDownloadIndexRoute: typeof ViewDownloadIndexRoute
 }
 
 const ViewRouteRouteChildren: ViewRouteRouteChildren = {
   ViewAppRouteRoute: ViewAppRouteRouteWithChildren,
-  ViewPricingRoute: ViewPricingRoute,
   ViewCallbackAuthRoute: ViewCallbackAuthRoute,
   ViewCallbackBillingRoute: ViewCallbackBillingRoute,
   ViewCallbackIntegrationRoute: ViewCallbackIntegrationRoute,
   ViewCallbackSignoutRoute: ViewCallbackSignoutRoute,
   ViewDownloadAppleIntelRoute: ViewDownloadAppleIntelRoute,
   ViewDownloadAppleSiliconRoute: ViewDownloadAppleSiliconRoute,
-  ViewDownloadLinuxAppimageRoute: ViewDownloadLinuxAppimageRoute,
-  ViewDownloadLinuxDebRoute: ViewDownloadLinuxDebRoute,
-  ViewDownloadWindowsRoute: ViewDownloadWindowsRoute,
-  ViewDownloadIndexRoute: ViewDownloadIndexRoute,
 }
 
 const ViewRouteRouteWithChildren = ViewRouteRoute._addFileChildren(
@@ -1399,15 +1312,16 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ViewRouteRoute: ViewRouteRouteWithChildren,
   AuthRoute: AuthRoute,
-  FoundersRoute: FoundersRoute,
+  DiscordRoute: DiscordRoute,
+  PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  TermsRoute: TermsRoute,
   UpdatePasswordRoute: UpdatePasswordRoute,
   ApiMediaUploadRoute: ApiMediaUploadRoute,
   ApiShortcutsRoute: ApiShortcutsRoute,
   ApiTemplatesRoute: ApiTemplatesRoute,
   BlogSlugRoute: BlogSlugRoute,
   ChangelogVersionRoute: ChangelogVersionRoute,
-  LegalSlugRoute: LegalSlugRoute,
   BlogIndexRoute: BlogIndexRoute,
   ChangelogIndexRoute: ChangelogIndexRoute,
   ApiAssetsSplatRoute: ApiAssetsSplatRoute,
@@ -1426,7 +1340,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminContentPublishRoute: ApiAdminContentPublishRoute,
   ApiAdminContentRenameRoute: ApiAdminContentRenameRoute,
   ApiAdminContentSaveRoute: ApiAdminContentSaveRoute,
-  ApiAdminImportGoogleDocsRoute: ApiAdminImportGoogleDocsRoute,
   ApiAdminKanbanCreateRoute: ApiAdminKanbanCreateRoute,
   ApiAdminKanbanDeleteRoute: ApiAdminKanbanDeleteRoute,
   ApiAdminKanbanItemsRoute: ApiAdminKanbanItemsRoute,
@@ -1444,6 +1357,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminStarsLeadsRoute: ApiAdminStarsLeadsRoute,
   ApiAdminStarsPipelineRoute: ApiAdminStarsPipelineRoute,
   ApiAdminStarsResearchRoute: ApiAdminStarsResearchRoute,
+  ApiOgBlogSlugRoute: ApiOgBlogSlugRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -10,28 +10,33 @@ const draftsByKey = new Map<string, JSONContent>();
 
 export function useDraftState({
   draftKey,
+  onDraftContentChange,
   onContextRefsChange,
 }: {
   draftKey: string;
+  onDraftContentChange?: (hasDraftContent: boolean) => void;
   onContextRefsChange?: (refs: ContextRef[]) => void;
 }) {
-  const [hasContent, setHasContent] = useState(false);
   const initialContent = useRef(draftsByKey.get(draftKey) ?? EMPTY_DOC);
+  const [hasContent, setHasContent] = useState(() =>
+    hasTextContent(initialContent.current),
+  );
 
   useEffect(() => {
+    onDraftContentChange?.(hasDraftContent(initialContent.current));
     onContextRefsChange?.(
       extractContextRefsFromTiptapJson(initialContent.current),
     );
-  }, [onContextRefsChange]);
+  }, [onDraftContentChange, onContextRefsChange]);
 
   const handleEditorUpdate = useCallback(
     (json: JSONContent) => {
-      const text = tiptapJsonToText(json).trim();
-      setHasContent(text.length > 0);
+      setHasContent(hasTextContent(json));
       draftsByKey.set(draftKey, json);
+      onDraftContentChange?.(hasDraftContent(json));
       onContextRefsChange?.(extractContextRefsFromTiptapJson(json));
     },
-    [draftKey, onContextRefsChange],
+    [draftKey, onDraftContentChange, onContextRefsChange],
   );
 
   return {
@@ -45,8 +50,8 @@ export function useSubmit({
   draftKey,
   editorRef,
   disabled,
-  isStreaming,
   onSendMessage,
+  onDraftContentChange,
   onContextRefsChange,
 }: {
   draftKey: string;
@@ -58,14 +63,15 @@ export function useSubmit({
     parts: Array<{ type: "text"; text: string }>,
     contextRefs?: ContextRef[],
   ) => void;
+  onDraftContentChange?: (hasDraftContent: boolean) => void;
   onContextRefsChange?: (refs: ContextRef[]) => void;
 }) {
   return useCallback(() => {
     const json = editorRef.current?.getJSON();
-    const text = tiptapJsonToText(json).trim();
+    const text = proseMirrorJsonToText(json).trim();
     const mentionRefs = extractContextRefsFromTiptapJson(json);
 
-    if (!text || disabled || isStreaming) {
+    if (!text || disabled) {
       return;
     }
 
@@ -73,13 +79,14 @@ export function useSubmit({
     onSendMessage(text, [{ type: "text", text }], mentionRefs);
     editorRef.current?.clearContent();
     draftsByKey.delete(draftKey);
+    onDraftContentChange?.(false);
     onContextRefsChange?.([]);
   }, [
     draftKey,
     editorRef,
     disabled,
-    isStreaming,
     onSendMessage,
+    onDraftContentChange,
     onContextRefsChange,
   ]);
 }
@@ -126,7 +133,7 @@ export function useAutoFocusEditor({
   }, [editorRef, disabled, shouldFocus]);
 }
 
-function tiptapJsonToText(json: any): string {
+function proseMirrorJsonToText(json: any): string {
   if (!json || typeof json !== "object") {
     return "";
   }
@@ -140,10 +147,34 @@ function tiptapJsonToText(json: any): string {
   }
 
   if (json.content && Array.isArray(json.content)) {
-    return json.content.map(tiptapJsonToText).join("");
+    return json.content.map(proseMirrorJsonToText).join("");
   }
 
   return "";
+}
+
+function hasTextContent(json: JSONContent | undefined): boolean {
+  return proseMirrorJsonToText(json).trim().length > 0;
+}
+
+function hasDraftContent(json: JSONContent | undefined): boolean {
+  if (hasTextContent(json)) {
+    return true;
+  }
+
+  return hasAttachmentNode(json);
+}
+
+function hasAttachmentNode(json: JSONContent | undefined): boolean {
+  if (!json || typeof json !== "object") {
+    return false;
+  }
+
+  if (json.type === "attachment") {
+    return true;
+  }
+
+  return Array.isArray(json.content) && json.content.some(hasAttachmentNode);
 }
 
 function extractContextRefsFromTiptapJson(
