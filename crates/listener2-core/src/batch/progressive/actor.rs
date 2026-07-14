@@ -12,8 +12,6 @@ use super::ProgressiveProvider;
 use super::bootstrap::{notify_start_result, spawn_progressive_batch_task};
 use crate::{BatchEvent, BatchRuntime};
 
-const BATCH_STREAM_TIMEOUT_SECS: u64 = 30;
-
 pub(super) async fn run_progressive_batch(
     runtime: Arc<dyn BatchRuntime>,
     params: BatchParams,
@@ -293,6 +291,7 @@ pub(super) async fn process_provider_stream(
     shutdown_rx: tokio::sync::oneshot::Receiver<()>,
     provider: &str,
     context: &str,
+    response_timeout: Option<Duration>,
 ) {
     futures_util::pin_mut!(stream);
     process_stream_loop(
@@ -301,6 +300,7 @@ pub(super) async fn process_provider_stream(
         shutdown_rx,
         provider,
         context,
+        response_timeout,
         1,
         std::convert::identity,
     )
@@ -313,6 +313,7 @@ async fn process_stream_loop<S, Item, E, F>(
     mut shutdown_rx: tokio::sync::oneshot::Receiver<()>,
     provider: &str,
     context: &str,
+    response_timeout: Option<Duration>,
     expected_completions: usize,
     mut into_response: F,
 ) where
@@ -321,7 +322,6 @@ async fn process_stream_loop<S, Item, E, F>(
     F: FnMut(Item) -> BatchStreamEvent,
 {
     let mut response_count = 0;
-    let response_timeout = Duration::from_secs(BATCH_STREAM_TIMEOUT_SECS);
     let mut completions_seen: usize = 0;
 
     loop {
@@ -335,10 +335,7 @@ async fn process_stream_loop<S, Item, E, F>(
                 tracing::info!("{context}: shutdown");
                 return;
             }
-            result = tokio::time::timeout(
-                response_timeout,
-                futures_util::StreamExt::next(stream),
-            ) => {
+            result = next_stream_item(stream, response_timeout) => {
                 tracing::debug!("{context}: received result");
                 match result {
                     Ok(Some(Ok(item))) => {
@@ -466,6 +463,19 @@ async fn process_stream_loop<S, Item, E, F>(
     tracing::info!("{context}: processing loop exited");
 }
 
+async fn next_stream_item<S>(
+    stream: &mut std::pin::Pin<&mut S>,
+    response_timeout: Option<Duration>,
+) -> Result<Option<S::Item>, tokio::time::error::Elapsed>
+where
+    S: futures_util::Stream,
+{
+    match response_timeout {
+        Some(timeout) => tokio::time::timeout(timeout, futures_util::StreamExt::next(stream)).await,
+        None => Ok(futures_util::StreamExt::next(stream).await),
+    }
+}
+
 fn send_actor_message(
     myself: &ActorRef<BatchMsg>,
     message: BatchMsg,
@@ -483,6 +493,30 @@ fn send_actor_message(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[tokio::test]
+    async fn stream_item_without_timeout_waits_for_local_processing() {
+        let stream = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            42
+        });
+        futures_util::pin_mut!(stream);
+
+        let result = next_stream_item(&mut stream, None).await;
+        assert_eq!(result.unwrap(), Some(42));
+    }
+
+    #[tokio::test]
+    async fn stream_item_with_timeout_still_limits_remote_providers() {
+        let stream = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            42
+        });
+        futures_util::pin_mut!(stream);
+
+        let result = next_stream_item(&mut stream, Some(Duration::from_millis(5))).await;
+        assert!(result.is_err());
+    }
 
     #[test]
     fn completion_event_result() {

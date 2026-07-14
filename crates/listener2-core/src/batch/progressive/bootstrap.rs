@@ -7,6 +7,8 @@ use super::actor::{
     BatchArgs, BatchMsg, BatchStartNotifier, process_provider_stream, report_stream_start_failure,
 };
 
+const REMOTE_BATCH_STREAM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub(super) async fn spawn_progressive_batch_task(
     args: BatchArgs,
     myself: ActorRef<BatchMsg>,
@@ -78,6 +80,7 @@ async fn spawn_argmax_progressive_batch_task(
                 shutdown_rx,
                 &args.provider_label,
                 "argmax progressive batch",
+                Some(REMOTE_BATCH_STREAM_TIMEOUT),
             )
             .await;
             tracing::info!("argmax progressive batch task exited");
@@ -138,6 +141,7 @@ async fn spawn_whispercpp_batch_task(
                 shutdown_rx,
                 &args.provider_label,
                 "whispercpp progressive batch",
+                None,
             )
             .await;
         }
@@ -198,6 +202,7 @@ async fn spawn_openai_batch_task(
                 shutdown_rx,
                 &args.provider_label,
                 "openai progressive batch",
+                Some(REMOTE_BATCH_STREAM_TIMEOUT),
             )
             .await;
         }
