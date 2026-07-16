@@ -34,6 +34,11 @@ import { cn } from "@hypr/utils";
 import { useSttSettings } from "./context";
 import { HealthStatusIndicator, useConnectionHealth } from "./health";
 import { LocalModelBackendBadge, LocalModelLabel } from "./model-icon";
+import {
+  getLocalModelActionButtonClassName,
+  getModelSelectItemClassName,
+  localModelDropdownActionsClassName,
+} from "./model-row-layout";
 import { resolveLiveLanguageSupportMode } from "./selection";
 import {
   displayModelLabel,
@@ -672,11 +677,10 @@ function ModelSelectItem({
         <SelectItem
           key={model.id}
           value={model.id}
-          className={cn([
-            "group-hover/model-row:bg-accent group-hover/model-row:text-accent-foreground",
-            showLocalActions && "pr-20",
-            isDeprecated && "text-muted-foreground focus:text-muted-foreground",
-          ])}
+          className={getModelSelectItemClassName({
+            showLocalActions,
+            isDeprecated,
+          })}
         >
           {content}
         </SelectItem>
@@ -833,21 +837,11 @@ function LocalModelDropdownActions({ model }: { model: LocalModel }) {
   };
 
   return (
-    <div
-      className={cn([
-        "absolute top-0 right-0 bottom-0 z-10 flex items-center justify-end gap-1 rounded-r-full pl-6",
-        "pointer-events-none opacity-0 transition-opacity duration-150",
-        "group-hover/model-row:pointer-events-auto group-hover/model-row:opacity-100",
-        "group-focus-within/model-row:pointer-events-auto group-focus-within/model-row:opacity-100",
-      ])}
-    >
+    <div className={localModelDropdownActionsClassName}>
       <button
         type="button"
         aria-label={t`Show in Finder`}
-        className={cn([
-          "flex size-6 items-center justify-center rounded-full",
-          "text-muted-foreground hover:text-foreground",
-        ])}
+        className={getLocalModelActionButtonClassName("default")}
         onPointerDown={stopSelect}
         onClick={(event) => {
           stopSelect(event);
@@ -859,10 +853,7 @@ function LocalModelDropdownActions({ model }: { model: LocalModel }) {
       <button
         type="button"
         aria-label={t`Delete model`}
-        className={cn([
-          "flex size-6 items-center justify-center rounded-full",
-          "text-red-500 hover:text-red-600",
-        ])}
+        className={getLocalModelActionButtonClassName("delete")}
         onPointerDown={stopSelect}
         onClick={(event) => {
           stopSelect(event);
