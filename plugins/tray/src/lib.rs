@@ -41,11 +41,10 @@ fn setup_update_listeners(app: &tauri::AppHandle) {
 
     let handle = app.clone();
     app.listen("plugin:updater2:update-ready-event", move |event| {
-        let version = serde_json::from_str::<tauri_plugin_updater2::UpdateReadyEvent>(
-            event.payload(),
-        )
-        .map(|payload| payload.version)
-        .unwrap_or_default();
+        let version =
+            serde_json::from_str::<tauri_plugin_updater2::UpdateReadyEvent>(event.payload())
+                .map(|payload| payload.version)
+                .unwrap_or_default();
 
         let _ = menu_items::TrayCheckUpdate::set_state(
             &handle,
@@ -55,10 +54,14 @@ fn setup_update_listeners(app: &tauri::AppHandle) {
     });
 
     let handle = app.clone();
-    app.listen("plugin:updater2:update-download-failed-event", move |_event| {
-        let _ = menu_items::TrayCheckUpdate::set_state(&handle, UpdateMenuState::CheckForUpdate);
-        let _ = handle.tray().set_update_available(false);
-    });
+    app.listen(
+        "plugin:updater2:update-download-failed-event",
+        move |_event| {
+            let _ =
+                menu_items::TrayCheckUpdate::set_state(&handle, UpdateMenuState::CheckForUpdate);
+            let _ = handle.tray().set_update_available(false);
+        },
+    );
 
     let handle = app.clone();
     app.listen("plugin:updater2:updated-event", move |_event| {
