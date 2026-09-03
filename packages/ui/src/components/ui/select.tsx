@@ -109,8 +109,10 @@ SelectLabel.displayName = SelectPrimitive.Label.displayName;
 
 const SelectItem = React.forwardRef<
   React.ComponentRef<typeof SelectPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item> & {
+    indicatorClassName?: string;
+  }
+>(({ className, indicatorClassName, children, ...props }, ref) => (
   <SelectPrimitive.Item
     ref={ref}
     className={cn([
@@ -119,7 +121,12 @@ const SelectItem = React.forwardRef<
     ])}
     {...props}
   >
-    <span className="absolute right-2 flex h-3.5 w-3.5 items-center justify-center">
+    <span
+      className={cn([
+        "absolute right-2 flex h-3.5 w-3.5 items-center justify-center",
+        indicatorClassName,
+      ])}
+    >
       <SelectPrimitive.ItemIndicator>
         <Check className="h-4 w-4" />
       </SelectPrimitive.ItemIndicator>
